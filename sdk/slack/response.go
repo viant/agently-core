@@ -1,4 +1,4 @@
-// Package slack provides deterministic presentation of completed Agently
+// Package slack provides deterministic presentation of completed assistant
 // responses. Transport, authentication, persistence and delivery remain with
 // the caller. Presentation never modifies the source conversation.
 package slack
@@ -38,6 +38,9 @@ type ResponseInput struct {
 	StandaloneMessages []*sdk.TurnMessageState
 	ConversationURL    string
 	Mode               ResponseMode
+	// DisplayName is an optional plain-text name for the response's application.
+	// Empty or whitespace-only names select neutral links and notices.
+	DisplayName string
 }
 
 type ResponseOutput struct {
@@ -47,11 +50,7 @@ type ResponseOutput struct {
 	Diagnostics []string
 }
 
-const (
-	interactiveNotice = "Some content could not be presented here. View the full response in Agently."
-	additionalNotice  = "Additional interactive content is available in Agently."
-	summaryTruncated  = "\n[Summary truncated; see transcript for the full report.]"
-)
+const summaryTruncated = "\n[Summary truncated; see transcript for the full report.]"
 
 // PresentResponse presents the supplied public standalone messages followed by
 // the canonical final. It performs no I/O and never modifies canonical state.
@@ -66,8 +65,14 @@ func PresentResponse(input ResponseInput) (ResponseOutput, error) {
 	}
 	var output ResponseOutput
 	var sections []string
-	if link := strings.TrimSpace(input.ConversationURL); link != "" {
-		sections = append(sections, "[View full response in Agently]("+link+")")
+	link := strings.TrimSpace(input.ConversationURL)
+	name := escapeDisplayName(strings.TrimSpace(input.DisplayName))
+	label := "View full response"
+	if name != "" {
+		label += " in " + name
+	}
+	if link != "" {
+		sections = append(sections, "["+label+"]("+link+")")
 	}
 	contents := make([]string, 0, len(input.StandaloneMessages)+1)
 	seen := map[string]bool{}
@@ -103,14 +108,46 @@ func PresentResponse(input ResponseInput) (ResponseOutput, error) {
 	}
 	if limit != presentationComplete {
 		output.Diagnostics = append(output.Diagnostics, "interactive_content_not_shown")
-		notice := additionalNotice
-		if limit == presentationIncomplete {
-			notice = interactiveNotice
+		var notice string
+		if link == "" {
+			notice = "Some interactive content"
+			if limit == presentationIncomplete {
+				notice = "Some content"
+			}
+			if name != "" {
+				notice += " from " + name
+			}
+			notice += " could not be presented in Slack."
+		} else if limit == presentationIncomplete {
+			notice = "Some content could not be presented here. View the full response"
+			if name != "" {
+				notice += " in " + name
+			}
+			notice += "."
+		} else {
+			destination := "the full response"
+			if name != "" {
+				destination = name
+			}
+			notice = "Additional interactive content is available in " + destination + "."
 		}
 		sections = append(sections, notice)
 	}
 	output.Text = strings.Join(sections, "\n\n")
 	return output, nil
+}
+
+// Escape the inserted name rather than treating it as authored Markdown. Entity
+// escaping also keeps angle brackets and line breaks inside the link label.
+func escapeDisplayName(name string) string {
+	if name == "" {
+		return ""
+	}
+	return strings.NewReplacer(
+		"\\", "\\\\", "[", "\\[", "]", "\\]", "*", "\\*", "_", "\\_",
+		"`", "\\`", "!", "\\!", "~", "\\~", "&", "&amp;", "<", "&lt;", ">", "&gt;",
+		"\r", "&#13;", "\n", "&#10;",
+	).Replace(name)
 }
 
 // A presentation limitation is not validation. Parsing, transaction assembly and

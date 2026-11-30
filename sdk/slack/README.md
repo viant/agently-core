@@ -21,17 +21,26 @@ result, err := slack.PresentResponse(slack.ResponseInput{
     Content:            finalContent,
     StandaloneMessages: sdk.SelectStandaloneAssistantMessages(turn),
     ConversationURL:    "https://example.org/app/conversation/example",
+    DisplayName:        "Example assistant",
     Mode:               slack.ResponseSummary,
 })
 ```
 
+`DisplayName` is optional plain text. A missing or whitespace-only name uses
+`View full response` as the conversation link label; a supplied name uses
+`View full response in Example assistant`. Surrounding whitespace is trimmed,
+and Markdown syntax in the name is escaped. The caller owns the URL; a name
+alone never creates a link.
+
 | Mode | Output |
 | --- | --- |
-| `raw` (also the zero value) | Link first, followed by unchanged message bodies, including Forge fences |
-| `cli_compatible` | Link first, native prose projection, `[Interactive content]`, frozen CLI-style committed summaries, `[report]` headings |
-| `summary` | Link first, the same summary extraction with readable headings without technical markers |
-| `normalized_summary` | Link first, prose and first nonempty authored `markdownBlock.markdown` in each final native committed report |
-| `report_text` | Link first, prose and authored text fields from final `report-document-v1` reports |
+| `raw` (also the zero value) | Unchanged message bodies, including Forge fences |
+| `cli_compatible` | Native prose projection, `[Interactive content]`, frozen CLI-style committed summaries, `[report]` headings |
+| `summary` | The same summary extraction with readable headings without technical markers |
+| `normalized_summary` | Prose and first nonempty authored `markdownBlock.markdown` in each final native committed report |
+| `report_text` | Prose and authored text fields from final `report-document-v1` reports |
+
+All modes put the conversation link first when the caller supplies a URL.
 
 The CLI-compatible baseline uses matching raw scope/ID `start` and `commit`,
 the first nonempty exact `markdownBlock`, and commit order. It ignores
@@ -55,9 +64,13 @@ evaluated or converted, and other report grammars are not lowered to prose.
 
 Non-raw modes use the native complete-text projector to hide recognized rich
 payloads, including malformed/open fences; they never fall back to raw JSON.
-Intentional omissions produce `Additional interactive content is available in
-Agently.` Unsupported or incomplete content produces `Some content could not be
-presented here. View the full response in Agently.` Notices are aggregated once
+With a conversation URL, intentional omissions produce `Additional interactive
+content is available in the full response.` Unsupported or incomplete content
+produces `Some content could not be presented here. View the full response.`
+A supplied display name replaces the destination with that application name.
+Without a URL, notices only describe content that could not be presented in
+Slack, optionally naming its source; they do not advertise another interface.
+Notices are aggregated once
 across messages, with incomplete presentation taking precedence, while retaining
 available prose and summaries. Ordinary code/JSON fences and
 literal placeholder text follow the existing native projection. A missing URL

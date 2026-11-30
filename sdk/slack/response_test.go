@@ -13,6 +13,10 @@ import (
 const sampleStart = `{"version":1,"id":"brief","sequence":1,"mode":"start","grammar":"report-document-v1","title":"Example report","blocks":[{"id":"summary","kind":"markdownBlock","markdown":"**Authored conclusion.**"}]}`
 const sampleCommit = `{"version":1,"id":"brief","sequence":2,"mode":"commit"}`
 const sampleURL = "https://example.org/app/conversation/example"
+const interactiveNotice = "Some content could not be presented here. View the full response."
+const additionalNotice = "Additional interactive content is available in the full response."
+const interactiveNoticeWithoutURL = "Some content could not be presented in Slack."
+const additionalNoticeWithoutURL = "Some interactive content could not be presented in Slack."
 
 func fence(body string) string { return "```forge-report\n" + body + "\n```\n" }
 func present(t *testing.T, content string, mode ResponseMode) ResponseOutput {
@@ -26,7 +30,7 @@ func present(t *testing.T, content string, mode ResponseMode) ResponseOutput {
 
 func TestPresentationModesGolden(t *testing.T) {
 	content := "Public conclusion.\n\n" + fence(sampleStart) + fence(sampleCommit)
-	header := "[View full response in Agently](" + sampleURL + ")\n\n"
+	header := "[View full response](" + sampleURL + ")\n\n"
 	for _, tc := range []struct {
 		mode ResponseMode
 		want string
@@ -71,7 +75,7 @@ func TestStandaloneDeduplicationBelongsToSlackPresentation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "[View full response in Agently](" + sampleURL + ")\n\nFirst version.\n\nFirst version.\n\nWithout identity.\n\nWithout identity.\n\nFinal text.\n\nFinal text."
+			want := "[View full response](" + sampleURL + ")\n\nFirst version.\n\nFirst version.\n\nWithout identity.\n\nWithout identity.\n\nFinal text.\n\nFinal text."
 			if got.Text != want || len(got.Diagnostics) != 0 {
 				t.Fatalf("deduplication changed: %+v, want %q", got, want)
 			}
@@ -90,10 +94,10 @@ func TestOrdinaryTextAndLiteralPlaceholder(t *testing.T) {
 	content := "Literal [Interactive content].\n\n```json\n{\"example\":true}\n```\n\n```go\nfmt.Println(\"hello\")\n```"
 	for _, mode := range []ResponseMode{ResponseCLICompatible, ResponseSummary, ResponseNormalizedSummary, ResponseReportText} {
 		got := present(t, content, mode)
-		if got.Text != "[View full response in Agently]("+sampleURL+")\n\n"+content || len(got.Diagnostics) != 0 {
+		if got.Text != "[View full response]("+sampleURL+")\n\n"+content || len(got.Diagnostics) != 0 {
 			t.Fatalf("ordinary text changed: %+v", got)
 		}
-		if hello := present(t, "Hello!", mode); !strings.HasPrefix(hello.Text, "[View full response in Agently]("+sampleURL+")\n\nHello!") {
+		if hello := present(t, "Hello!", mode); !strings.HasPrefix(hello.Text, "[View full response]("+sampleURL+")\n\nHello!") {
 			t.Fatal(hello)
 		}
 	}
@@ -232,7 +236,7 @@ func TestMultipleReportsAndMissingSummary(t *testing.T) {
 	input := fence(sampleStart) + fence(sampleCommit) + fence(second) + fence(strings.ReplaceAll(sampleCommit, "brief", "other"))
 	for _, mode := range []ResponseMode{ResponseSummary, ResponseNormalizedSummary, ResponseReportText} {
 		got := present(t, input, mode)
-		if !strings.Contains(got.Text, "Second conclusion.") || strings.Count(got.Text, "View full response in Agently") != 1 {
+		if !strings.Contains(got.Text, "Second conclusion.") || strings.Count(got.Text, "View full response") != 1 {
 			t.Fatal(got)
 		}
 	}
@@ -270,7 +274,7 @@ func FuzzPresentResponse(f *testing.F) {
 			if first.Text != second.Text || strings.Join(first.Diagnostics, ",") != strings.Join(second.Diagnostics, ",") {
 				t.Fatal("nondeterministic output")
 			}
-			if mode == ResponseRaw && first.Text != "[View full response in Agently]("+sampleURL+")"+rawSuffix(input) {
+			if mode == ResponseRaw && first.Text != "[View full response]("+sampleURL+")"+rawSuffix(input) {
 				t.Fatal("raw changed")
 			}
 		}
@@ -304,7 +308,7 @@ func TestAllModesLinkFirstAndStandaloneMessages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prefix := "[View full response in Agently](" + sampleURL + ")\n\n### Public findings\nAuthored findings. ą🙂"
+			prefix := "[View full response](" + sampleURL + ")\n\n### Public findings\nAuthored findings. ą🙂"
 			if !strings.HasPrefix(got.Text, prefix) || strings.Count(got.Text, sampleURL) != 1 || strings.Count(got.Text, "Authored findings.") != 1 {
 				t.Fatalf("%s: %q", mode, got.Text)
 			}
@@ -317,7 +321,7 @@ func TestAllModesLinkFirstAndStandaloneMessages(t *testing.T) {
 			t.Fatal("embedded findings duplicated")
 		}
 		empty := present(t, "", mode)
-		if empty.Text != "[View full response in Agently]("+sampleURL+")" {
+		if empty.Text != "[View full response]("+sampleURL+")" {
 			t.Fatal(empty)
 		}
 		// URL is optional for SDK callers. Raw bodies retain whitespace and code.
@@ -368,11 +372,11 @@ func TestPresentationNoticesAreAggregatedAcrossMessages(t *testing.T) {
 	extra := strings.Replace(sampleStart, `"blocks":[`, `"subtitle":"More detail","blocks":[`, 1)
 	for _, mode := range []ResponseMode{ResponseCLICompatible, ResponseSummary, ResponseNormalizedSummary} {
 		got, err := PresentResponse(ResponseInput{Mode: mode, Content: fence(extra) + fence(sampleCommit), StandaloneMessages: []*sdk.TurnMessageState{{Content: fence(extra) + fence(sampleCommit)}}})
-		if err != nil || strings.Count(got.Text, additionalNotice) != 1 || strings.Contains(got.Text, interactiveNotice) {
+		if err != nil || strings.Count(got.Text, additionalNoticeWithoutURL) != 1 || strings.Contains(got.Text, interactiveNoticeWithoutURL) {
 			t.Fatal(got, err)
 		}
 		got, err = PresentResponse(ResponseInput{Mode: mode, Content: "```forge-report\nBROKEN", StandaloneMessages: []*sdk.TurnMessageState{{Content: fence(extra) + fence(sampleCommit)}}})
-		if err != nil || strings.Count(got.Text, interactiveNotice) != 1 || strings.Contains(got.Text, additionalNotice) || strings.Contains(got.Text, "BROKEN") {
+		if err != nil || strings.Count(got.Text, interactiveNoticeWithoutURL) != 1 || strings.Contains(got.Text, additionalNoticeWithoutURL) || strings.Contains(got.Text, "BROKEN") {
 			t.Fatal(got, err)
 		}
 	}
