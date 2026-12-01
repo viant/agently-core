@@ -366,7 +366,29 @@ func (p PromptAccess) AllowsSelectedProfileInjection() bool {
 // These are intentionally provider-agnostic so a runtime can map them to
 // provider-native implementations based on the selected model.
 type Capabilities struct {
-	ModelArtifactGeneration bool `yaml:"modelArtifactGeneration,omitempty" json:"modelArtifactGeneration,omitempty"`
+	ModelArtifactGeneration bool `yaml:"modelArtifactGeneration" json:"modelArtifactGeneration"`
+}
+
+// An omitted capability follows the supported model's default. Keep false
+// serializable so that an explicit opt-out survives a round trip.
+func (c *Capabilities) UnmarshalJSON(data []byte) error {
+	type wire Capabilities
+	defaults := wire{ModelArtifactGeneration: true}
+	if err := json.Unmarshal(data, &defaults); err != nil {
+		return err
+	}
+	*c = Capabilities(defaults)
+	return nil
+}
+
+func (c *Capabilities) UnmarshalYAML(unmarshal func(any) error) error {
+	type wire Capabilities
+	defaults := wire{ModelArtifactGeneration: true}
+	if err := unmarshal(&defaults); err != nil {
+		return err
+	}
+	*c = Capabilities(defaults)
+	return nil
 }
 
 // Elicitation describes a JSON-Schema based input request associated with an agent.
@@ -544,7 +566,7 @@ func (a *Agent) HasAutoSummarizeDefinition() bool {
 }
 
 func (a *Agent) WantsModelArtifactGeneration() bool {
-	return a != nil && a.Capabilities != nil && a.Capabilities.ModelArtifactGeneration
+	return a != nil && (a.Capabilities == nil || a.Capabilities.ModelArtifactGeneration)
 }
 
 func (a *Agent) ShallAutoSummarize() bool {

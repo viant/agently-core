@@ -66,6 +66,29 @@ func TestEnsureGenerateOptions_ModelArtifactGeneration(t *testing.T) {
 	}
 }
 
+func TestEnsureGenerateOptions_ArtifactGenerationDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		agent    *ag.Agent
+		metadata map[string]interface{}
+		enabled  bool
+	}{
+		{"omitted", &ag.Agent{}, nil, true},
+		{"request opt-out", &ag.Agent{}, map[string]interface{}{"modelArtifactGeneration": false}, false},
+		{"agent opt-out", &ag.Agent{Capabilities: &ag.Capabilities{ModelArtifactGeneration: false}}, map[string]interface{}{"modelArtifactGeneration": true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &core.GenerateInput{}
+			in.Options = &llm.Options{Metadata: tc.metadata}
+			EnsureGenerateOptions(context.Background(), in, tc.agent)
+			got, _ := in.Options.Metadata["modelArtifactGeneration"].(bool)
+			if got != tc.enabled {
+				t.Fatalf("generation enabled = %v, want %v", got, tc.enabled)
+			}
+		})
+	}
+}
+
 func TestEnsureGenerateOptions_DefaultsModeToTask(t *testing.T) {
 	in := &core.GenerateInput{}
 	a := &ag.Agent{}

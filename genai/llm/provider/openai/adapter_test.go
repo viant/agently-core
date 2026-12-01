@@ -347,7 +347,7 @@ func TestToRequest_ModelArtifactGenerationEnablesCodeInterpreter(t *testing.T) {
 	got := ToRequest(&in)
 	assert.Equal(t, "gpt-5.2", got.Model)
 	assert.True(t, got.EnableCodeInterpreter)
-	assert.EqualValues(t, map[string]interface{}{"type": "code_interpreter"}, got.ToolChoice)
+	assert.Nil(t, got.ToolChoice, "the model may answer without creating a file")
 }
 
 func TestToRequest_ModelArtifactGenerationDoesNotOverrideFunctionTools(t *testing.T) {

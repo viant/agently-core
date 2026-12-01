@@ -278,7 +278,7 @@ func normalizeModelNativeCapabilities(options *llm.Options, model llm.Model, mod
 	if v, ok := options.Metadata["modelArtifactGeneration"].(bool); ok && v {
 		if model == nil || !model.Implements(base.SupportsModelArtifactGeneration) {
 			delete(options.Metadata, "modelArtifactGeneration")
-			logx.Warnf("core", "model=%q does not support modelArtifactGeneration; continuing without native artifact generation", strings.TrimSpace(modelName))
+			logx.Debugf("core", "model=%q does not support modelArtifactGeneration; continuing without native artifact generation", strings.TrimSpace(modelName))
 		}
 	}
 }

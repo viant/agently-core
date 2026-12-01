@@ -220,7 +220,7 @@ func (s *Service) parseCapabilitiesBlock(valueNode *yml.Node, agent *agentmdl.Ag
 	if valueNode.Kind != yaml.MappingNode {
 		return fmt.Errorf("capabilities must be a mapping")
 	}
-	cfg := &agentmdl.Capabilities{}
+	cfg := &agentmdl.Capabilities{ModelArtifactGeneration: true}
 	if err := valueNode.Pairs(func(k string, v *yml.Node) error {
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "modelartifactgeneration":
@@ -234,10 +234,6 @@ func (s *Service) parseCapabilitiesBlock(valueNode *yml.Node, agent *agentmdl.Ag
 		return nil
 	}); err != nil {
 		return err
-	}
-	if !cfg.ModelArtifactGeneration {
-		agent.Capabilities = nil
-		return nil
 	}
 	agent.Capabilities = cfg
 	return nil

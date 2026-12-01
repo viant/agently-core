@@ -282,6 +282,14 @@ func TestService_Load_Capabilities(t *testing.T) {
 		assert.True(t, got.Capabilities.ModelArtifactGeneration)
 	})
 
+	t.Run("explicit opt-out survives loading", func(t *testing.T) {
+		var node yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte("modelArtifactGeneration: false"), &node))
+		got := &agent.Agent{}
+		require.NoError(t, service.parseCapabilitiesBlock((*yml.Node)(node.Content[0]), got))
+		require.False(t, got.WantsModelArtifactGeneration())
+	})
+
 	t.Run("unsupported capability keys fail fast", func(t *testing.T) {
 		got, err := service.Load(ctx, "capabilities_invalid.yaml")
 		require.Error(t, err)

@@ -327,9 +327,6 @@ func (c *Client) ToRequestContext(ctx context.Context, request *llm.GenerateRequ
 		}
 		if v, ok := request.Options.Metadata["modelArtifactGeneration"].(bool); ok && v {
 			req.EnableCodeInterpreter = true
-			if len(req.Tools) == 0 && req.ToolChoice == nil {
-				req.ToolChoice = map[string]interface{}{"type": "code_interpreter"}
-			}
 		}
 		if v, ok := request.Options.Metadata["forceImageGeneration"].(bool); ok && v {
 			req.ToolChoice = nil
