@@ -354,10 +354,45 @@ func (s *Service) remoteClient(ctx context.Context, server string, cfg *mcpcfg.M
 	return ctx, cli, opts, nil
 }
 
-func (s *Service) listRemoteServer(ctx context.Context, agent *agentmdl.Agent, server, id string, cfg *mcpcfg.MCPClient) ([]remoteEntry, error) {
+func (s *Service) listRemoteServer(ctx context.Context, agent *agentmdl.Agent, server, id string, cfg *mcpcfg.MCPClient) (entries []remoteEntry, resultErr error) {
 	limits := cfg.SkillDiscovery
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(positive(limits.TimeoutSec, 10))*time.Second)
+	timeout := time.Duration(positive(limits.TimeoutSec, 10)) * time.Second
+	caller := ctx
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	started := time.Now()
+	phase := "connect"
+	pages := 0
+	defer func() {
+		// Non-skill providers are expected during automatic capability discovery.
+		if resultErr == nil || errors.Is(resultErr, errSkillCapabilityUnavailable) {
+			if debugtrace.Enabled() {
+				turn, _ := runtimectx.TurnMetaFromContext(caller)
+				debugtrace.Write("skill", "discovery_provider", map[string]any{"phase": phase, "server": logx.SafeResourceIdentifier(server), "catalog": logx.SafeResourceIdentifier(id), "convo": runtimectx.ConversationIDFromContext(caller), "turn": turn.TurnID, "supported": resultErr == nil, "elapsedMs": time.Since(started).Milliseconds(), "pagesRequested": pages})
+			}
+			return
+		}
+		outcome := "provider_error"
+		switch {
+		case errors.Is(caller.Err(), context.DeadlineExceeded):
+			outcome = "caller_deadline"
+		case errors.Is(caller.Err(), context.Canceled):
+			outcome = "caller_canceled"
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			outcome = "provider_deadline"
+		case errors.Is(resultErr, context.Canceled):
+			outcome = "upstream_canceled"
+		case errors.Is(resultErr, context.DeadlineExceeded):
+			outcome = "upstream_deadline"
+		}
+		turn, _ := runtimectx.TurnMetaFromContext(caller)
+		resource := ""
+		if cfg.ResolvedIdentity != nil {
+			resource = logx.SafeResourceIdentifier(cfg.ResolvedIdentity.ResourceURI)
+		}
+		code, status := skillDiagnosticRPCFields(resultErr)
+		logx.OperationalWarnf("resource", "skill.discovery.provider phase=%q server=%q resource=%q catalog=%q convo=%q turn=%q outcome=%q elapsedMs=%d timeoutMs=%d pagesRequested=%d rpcCode=%d rpcStatus=%d", phase, logx.SafeResourceIdentifier(server), resource, logx.SafeResourceIdentifier(id), runtimectx.ConversationIDFromContext(caller), turn.TurnID, outcome, time.Since(started).Milliseconds(), timeout.Milliseconds(), pages, code, status)
+	}()
 	ctx, cli, opts, err := s.remoteClient(ctx, server, cfg)
 	if err != nil {
 		return nil, &discoveryUnavailable{err}
@@ -368,10 +403,13 @@ func (s *Service) listRemoteServer(ctx context.Context, agent *agentmdl.Agent, s
 	uris := map[string]bool{}
 	scanned, bytes := 0, 0
 	for page := 0; page < positive(limits.MaxPages, 20); page++ {
+		phase = "skills/list"
+		pages++
 		res, err := cli.(manager.SkillsClient).ListSkills(ctx, cursor, opts...)
 		if err != nil {
 			return nil, &discoveryUnavailable{err}
 		}
+		phase = "manifest"
 		if res == nil || res.ResultType != "complete" {
 			return nil, fmt.Errorf("empty resource response")
 		}
