@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	identity "github.com/viant/agently-core/protocol/resource"
 	reporting "github.com/viant/forge/backend/reporting/engine"
+	"github.com/viant/forge/backend/requestctx"
 )
 
 type reportInputError struct{}
@@ -68,6 +69,34 @@ func TestToolProducerInputDiagnosticPreservesMessageAndDenial(t *testing.T) {
 			require.Contains(t, response.Body.String(), `"path":"to"`)
 		}
 		require.NotContains(t, response.Body.String(), "internal dispatch")
+	}
+}
+
+func TestStreamingReportInputDiagnosticAfterProgress(t *testing.T) {
+	for _, denied := range []bool{false, true} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		response := httptest.NewRecorder()
+		executeToolStream(response, r, r.Context(), func(ctx context.Context) (string, error) {
+			requestctx.EmitToolProgress(ctx, map[string]string{"phase": "started"})
+			var err error = fmt.Errorf("internal dispatch: %w", reportDateInputError{})
+			if denied {
+				err = errors.Join(identity.ErrResourceDenied, err)
+			}
+			return "private partial result", err
+		}, func(http.ResponseWriter) {})
+		body := response.Body.String()
+		require.Contains(t, body, "event: error")
+		require.NotContains(t, body, "private")
+		require.NotContains(t, body, "internal dispatch")
+		if denied {
+			require.Contains(t, body, `"status":403`)
+			require.NotContains(t, body, "diagnostics")
+		} else {
+			require.Contains(t, body, `"status":400`)
+			require.Contains(t, body, `"code":"report_input_validation"`)
+			require.Contains(t, body, `"path":"to"`)
+			require.Contains(t, body, "End date cannot be in the future.")
+		}
 	}
 }
 

@@ -490,18 +490,29 @@ func toolExecuteErrorResponse(err error, result string) (int, error, string) {
 }
 
 func writeToolExecuteError(w http.ResponseWriter, err error, result string) {
+	status, body := toolExecuteErrorBody(err, result)
+	httpJSON(w, status, body)
+}
+
+func toolExecuteErrorBody(err error, result string) (int, map[string]any) {
 	status, safeError, safeResult := toolExecuteErrorResponse(err, result)
 	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
 		var failure interface{ ReportParameterBindingDiagnostic() reporting.Diagnostic }
 		if errors.As(err, &failure) {
 			diagnostic := failure.ReportParameterBindingDiagnostic()
 			if diagnostic.Code != "" {
-				httpJSON(w, status, map[string]any{"error": "Report inputs do not match the published report. Check the required inputs and report definition.", "diagnostics": []reporting.Diagnostic{diagnostic}})
-				return
+				return status, map[string]any{"error": "Report inputs do not match the published report. Check the required inputs and report definition.", "diagnostics": []reporting.Diagnostic{diagnostic}}
 			}
 		}
 	}
-	httpErrorWithResult(w, status, safeError, safeResult)
+	body := map[string]any{"error": safeError.Error()}
+	if status == http.StatusForbidden && errors.Is(safeError, dsproto.ErrDatasourceDenied) {
+		body["code"], body["scope"] = "datasource_denied", "dataset"
+	}
+	if strings.TrimSpace(safeResult) != "" {
+		body["result"] = safeResult
+	}
+	return status, body
 }
 
 func ensureDirectToolPolicy(ctx context.Context) context.Context {

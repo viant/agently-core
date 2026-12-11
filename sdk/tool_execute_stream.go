@@ -3,9 +3,7 @@ package sdk
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"mime"
 	"net/http"
 	"strings"
@@ -96,14 +94,8 @@ func executeToolStream(w http.ResponseWriter, r *http.Request, ctx context.Conte
 			return
 		}
 		// Reuse exactly the JSON path's authorization sanitization and error body.
-		status, safeError, safeResult := toolExecuteErrorResponse(err, result)
-		body := map[string]interface{}{"status": status, "error": safeError.Error()}
-		if status == http.StatusForbidden && errors.Is(safeError, dsproto.ErrDatasourceDenied) {
-			body["code"], body["scope"] = "datasource_denied", "dataset"
-		}
-		if strings.TrimSpace(safeResult) != "" {
-			body["result"] = safeResult
-		}
+		status, body := toolExecuteErrorBody(err, result)
+		body["status"] = status
 		raw, _ := json.Marshal(body)
 		if len(raw) > maxToolStreamFrame {
 			raw = []byte(`{"status":500,"error":"tool error exceeds stream limit"}`)
