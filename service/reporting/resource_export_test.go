@@ -196,6 +196,35 @@ func TestUnifiedExportExecutesTheExactResourceInsteadOfAcceptingSnapshots(t *tes
 	if calls < 2 || len(seenDatasources) < 2 || job.ResourcePin == nil || job.ResourcePin.URI != uri.String() || len(job.ReportPrint) == 0 {
 		t.Fatalf("unified submit did not execute and pin canonical resource: calls=%d job=%+v", calls, job)
 	}
+	calls = 0
+	clear(seenDatasources)
+	csvJob, err := service.SubmitExport(ctx, &SubmitExportRequest{
+		Resource: &identity.ResourceRef{URI: uri.String()}, Format: ExportFormatCSV, TableBlockID: "detailTable",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !seenDatasources["trusted-fixture:execute-daily"] {
+		t.Fatalf("CSV dispatched unrelated datasources: calls=%d sources=%v", calls, seenDatasources)
+	}
+	if len(csvJob.ReportPrint) != 0 || csvJob.ResourcePin == nil || csvJob.ResourcePin.URI != uri.String() {
+		t.Fatal("CSV did not retain its resource pin and omit the print layout")
+	}
+	var csvFill struct {
+		Blocks []struct {
+			ID string `json:"id"`
+		} `json:"blocks"`
+	}
+	if err := json.Unmarshal(csvJob.ReportFill, &csvFill); err != nil || len(csvFill.Blocks) != 1 || csvFill.Blocks[0].ID != "detailTable" {
+		t.Fatalf("CSV did not preserve the selected table: blocks=%v err=%v", csvFill.Blocks, err)
+	}
+	workbook, err := service.SubmitExport(ctx, &SubmitExportRequest{Resource: &identity.ResourceRef{URI: uri.String()}, Format: ExportFormatXLSX})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(workbook.ReportPrint) == 0 {
+		t.Fatal("workbook no longer contains its print layout")
+	}
 	if _, err := service.SubmitExport(ctx, &SubmitExportRequest{Resource: &identity.ResourceRef{URI: uri.String()}, Format: ExportFormatPDF, ReportPrint: json.RawMessage(validTestReportPrintJSON())}); !errors.Is(err, identity.ErrResourceDenied) {
 		t.Fatalf("unified submit accepted a client snapshot: %v", err)
 	}

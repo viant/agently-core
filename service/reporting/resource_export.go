@@ -279,11 +279,19 @@ func (s *Service) prepareUnifiedExportRequestUnscoped(ctx context.Context, reque
 	}
 	execution := request.execution
 	if execution == nil {
-		execution, err = s.ExecuteResource(ctx, &ExecuteResourceRequest{
+		execute := &ExecuteResourceRequest{
 			DependencyPins: pins, DependencyToken: token,
 			Resource: cloneResourceRef(ref), ResolvedResource: cloneResolvedResource(exportPin),
 			Parameters: cloneJSONMap(request.Parameters),
-		})
+		}
+		if request.Format == ExportFormatCSV {
+			// CSV writes the filled table without using a print layout.
+			execute.FillOnly = true
+			if request.TableBlockID != "" {
+				execute.TableBlockID = &request.TableBlockID
+			}
+		}
+		execution, err = s.ExecuteResource(ctx, execute)
 		if err != nil {
 			return nil, nil, err
 		}
