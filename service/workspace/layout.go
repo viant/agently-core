@@ -63,8 +63,25 @@ type LayoutLeft struct {
 }
 
 type LayoutNavigation struct {
-	Enabled      *bool  `json:"enabled,omitempty" yaml:"enabled,omitempty"`
-	Presentation string `json:"presentation,omitempty" yaml:"presentation,omitempty"`
+	Enabled      *bool                   `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	Presentation string                  `json:"presentation,omitempty" yaml:"presentation,omitempty"`
+	Groups       []LayoutNavigationGroup `json:"groups,omitempty" yaml:"groups,omitempty"`
+}
+
+// LayoutNavigationGroup orders presentation references without reparenting the
+// admitted applications or their menus. It never declares an executable target.
+type LayoutNavigationGroup struct {
+	ID    string                 `json:"id" yaml:"id"`
+	Title string                 `json:"title" yaml:"title"`
+	Icon  string                 `json:"icon,omitempty" yaml:"icon,omitempty"`
+	Items []LayoutNavigationItem `json:"items" yaml:"items"`
+}
+
+type LayoutNavigationItem struct {
+	ProviderIdentity string   `json:"providerIdentity,omitempty" yaml:"providerIdentity,omitempty"`
+	ApplicationID    string   `json:"applicationId" yaml:"applicationId"`
+	MenuPath         []string `json:"menuPath" yaml:"menuPath"`
+	Title            string   `json:"title,omitempty" yaml:"title,omitempty"`
 }
 type LayoutHistory struct {
 	Enabled         *bool                    `json:"enabled,omitempty" yaml:"enabled,omitempty"`
@@ -414,6 +431,25 @@ func validateLayout(layout *Layout) error {
 	if layout.Left != nil {
 		if navigation := layout.Left.Navigation; navigation != nil && navigation.Presentation != "" && navigation.Presentation != "sections" {
 			return fmt.Errorf("unsupported navigation presentation %q", navigation.Presentation)
+		}
+		if navigation := layout.Left.Navigation; navigation != nil {
+			groups := map[string]bool{}
+			for _, group := range navigation.Groups {
+				if group.ID == "" || group.Title == "" || groups[group.ID] {
+					return fmt.Errorf("invalid or duplicate navigation group %q", group.ID)
+				}
+				groups[group.ID] = true
+				for _, item := range group.Items {
+					if item.ApplicationID == "" || len(item.MenuPath) == 0 {
+						return fmt.Errorf("navigation group %s requires application and menu path references", group.ID)
+					}
+					for _, id := range item.MenuPath {
+						if id == "" {
+							return fmt.Errorf("navigation group %s has an empty menu path segment", group.ID)
+						}
+					}
+				}
+			}
 		}
 		if width := layout.Left.Width; width != nil && (width.Min < 64 || width.Max < width.Min || width.Default < width.Min || width.Default > width.Max) {
 			return fmt.Errorf("invalid sidebar width limits")
