@@ -7,7 +7,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	authctx "github.com/viant/agently-core/internal/auth"
+	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"github.com/viant/agently-core/protocol/mcp/config"
+	"github.com/viant/agently-core/service/datasource"
+	"github.com/viant/forge/backend/types"
 	schema "github.com/viant/mcp-protocol/schema"
 	client "github.com/viant/mcp/client"
 )
@@ -16,6 +19,7 @@ type exactDispatchClient struct {
 	discoveryListClient
 	listCalls int
 	callNames []string
+	result    *schema.CallToolResult
 }
 
 func (c *exactDispatchClient) ListTools(context.Context, *string, ...client.RequestOption) (*schema.ListToolsResult, error) {
@@ -25,7 +29,53 @@ func (c *exactDispatchClient) ListTools(context.Context, *string, ...client.Requ
 
 func (c *exactDispatchClient) CallTool(_ context.Context, params *schema.CallToolRequestParams, _ ...client.RequestOption) (*schema.CallToolResult, error) {
 	c.callNames = append(c.callNames, params.Name)
+	if c.result != nil {
+		return c.result, nil
+	}
 	return &schema.CallToolResult{}, nil
+}
+
+func TestPublishedDatasourceUsesExactMCPDispatch(t *testing.T) {
+	t.Setenv("AGENTLY_MCP_SERVERS", "external")
+	remote := &exactDispatchClient{result: &schema.CallToolResult{
+		Content: []schema.CallToolResultContentElem{schema.TextContent{Type: "text", Text: `{"items":[{"name":"example"}]}`}},
+	}}
+	manager := &discoveryManagerStub{
+		options: &config.MCPClient{ToolsListVisibility: config.ToolsListVisibilityPrivate},
+		getFunc: func(_, server string) (client.Interface, error) {
+			require.Equal(t, "external", server)
+			return remote, nil
+		},
+	}
+	registry := &Registry{mgr: manager, cache: map[string]*toolCacheEntry{}, discoveryShared: map[string]discoveryIdentity{
+		"external|earlier-scope": {userID: "alice", catalogSeen: true},
+	}}
+	service := datasource.New(datasource.Options{Executor: registry})
+	source := &dsproto.DataSource{
+		ID:         "items",
+		DataSource: types.DataSource{Selectors: &types.Selectors{Data: "items"}},
+		Backend:    &dsproto.Backend{Kind: dsproto.BackendMCPTool, Service: "external", Method: "literal.tool"},
+	}
+	ctx := authctx.WithUserInfo(t.Context(), &authctx.UserInfo{Subject: "alice"})
+	for range 2 {
+		result, err := service.FetchPublished(ctx, source, nil, nil)
+		require.NoError(t, err)
+		require.Equal(t, []map[string]interface{}{{"name": "example"}}, result.Rows)
+	}
+	source.Operations = map[string]*dsproto.Operation{"update": {
+		Backend: &dsproto.Backend{Kind: dsproto.BackendMCPTool, Service: "external", Method: "items.update"},
+	}}
+	_, err := service.OperatePublished(ctx, source, "update", nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"literal.tool", "literal.tool", "items.update"}, remote.callNames)
+	failed := true
+	remote.result = &schema.CallToolResult{IsError: &failed, StructuredContent: map[string]any{"code": 403}}
+	_, err = service.FetchPublished(ctx, source, nil, nil)
+	var denied *dsproto.UpstreamAuthorizationError
+	require.ErrorAs(t, err, &denied)
+	require.Equal(t, 403, denied.Status)
+	require.Len(t, remote.callNames, 4)
+	require.Zero(t, remote.listCalls)
 }
 
 func TestExactMCPDispatchDoesNotRediscoverPrivateCatalog(t *testing.T) {
@@ -75,7 +125,9 @@ func TestExactNamespaceMCPDispatchPreservesResourceIdentity(t *testing.T) {
 		require.NoError(t, r.PreflightCredential(ctx, name))
 		_, err := r.ExecuteExactJSON(ctx, name, map[string]interface{}{"unchanged": true}, "")
 		require.NoError(t, err)
+		_, err = r.Execute(ctx, name, nil)
+		require.NoError(t, err)
 	}
-	require.Equal(t, []string{"literal.tool", "nested/tool:operation"}, remote.callNames)
+	require.Equal(t, []string{"literal.tool", "literal.tool", "nested/tool:operation", "nested/tool:operation"}, remote.callNames)
 	require.Zero(t, remote.listCalls, "exact namespace routing must reuse the existing catalog")
 }

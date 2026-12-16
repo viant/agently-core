@@ -15,9 +15,14 @@ import (
 	mcpclient "github.com/viant/mcp/client"
 )
 
-// Exercise Core's actual host default against an ordinary HTTP MCP whose
-// metadata has zero TTL. Neither a browser cache nor a request snapshot exists.
+// Zero-TTL private catalogs can outlive a request only when the peer
+// supports invalidation. Exercise both policies without a request snapshot.
 func TestHostRetainsPrivateCatalogAcrossIndependentRequests(t *testing.T) {
+	t.Run("notifications", func(t *testing.T) { checkPrivateCatalogRetention(t, true, 2) })
+	t.Run("no notifications", func(t *testing.T) { checkPrivateCatalogRetention(t, false, 4) })
+}
+
+func checkPrivateCatalogRetention(t *testing.T, listChanged bool, expectedReads int) {
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -36,7 +41,7 @@ func TestHostRetainsPrivateCatalogAcrossIndependentRequests(t *testing.T) {
 		var result any
 		switch request.Method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": "ordinary", "version": "1"}}
+			result = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{"tools": map[string]any{"listChanged": listChanged}}, "serverInfo": map[string]any{"name": "ordinary", "version": "1"}}
 		case "tools/list":
 			reads.Add(1)
 			result = map[string]any{"cacheScope": "private", "ttlMs": 0, "tools": []any{map[string]any{"name": "read", "description": r.Header.Get("Authorization"), "inputSchema": map[string]any{"type": "object"}}}}
@@ -62,5 +67,5 @@ func TestHostRetainsPrivateCatalogAcrossIndependentRequests(t *testing.T) {
 		require.Len(t, result.Tools, 1)
 		require.Equal(t, "Bearer "+user, *result.Tools[0].Description)
 	}
-	require.EqualValues(t, 2, reads.Load(), "one source read per authenticated user, not per request")
+	require.EqualValues(t, expectedReads, reads.Load())
 }

@@ -1214,7 +1214,7 @@ func (r *Registry) Execute(ctx context.Context, name string, args map[string]int
 	appActivity := false
 	var appErr error
 	if exactJSONScope(ctx) == nil {
-		appBinding, appActivity, appErr = r.resolveMCPAppBinding(ctx, server, method)
+		appBinding, appActivity, appErr = r.resolveMCPAppBinding(ctx, server, method, exactQualified)
 		if appErr != nil {
 			return "", appErr
 		}
@@ -1613,16 +1613,24 @@ func (r *Registry) applyTimeoutMs(ctx context.Context, name string, args map[str
 	if !present {
 		return ctx, nil, args
 	}
+	if !valid || timeoutMs <= 0 {
+		return ctx, nil, stripTimeoutMs(args)
+	}
 	support, ok := r.timeoutSupportFor(name)
 	// Remote definitions are deliberately not retained globally. Resolve native
 	// timeout support under this caller rather than dropping a server's genuine
 	// timeoutMs argument because the context-free cache is empty.
 	if !ok && authctx.EffectiveUserID(ctx) != "" {
-		server, method, resolved, _ := r.discoveredMCPIdentity(ctx, name)
-		if !resolved {
-			server, method = splitToolName(name)
-		}
-		if tools, err := r.listServerTools(ctx, server); err == nil {
+		server, method := r.timeoutToolName(ctx, name)
+		_, indexed := r.mgr.(toolCatalogSelector)
+		_, _, explicit := splitExplicitMCPTool(name)
+		if explicit && indexed {
+			// Only the current credential's prepared schema can establish
+			// native timeout support. A miss keeps the host-only deadline.
+			properties, _ := r.cachedMCPInputProperties(ctx, server, method)
+			_, support.native = properties[timeoutMsField]
+			ok = true
+		} else if tools, err := r.selectedServerTools(ctx, server, method); err == nil {
 			for _, item := range tools {
 				if item.Name == method {
 					_, native := item.InputSchema.Properties[timeoutMsField]
@@ -1632,9 +1640,6 @@ func (r *Registry) applyTimeoutMs(ctx context.Context, name string, args map[str
 				}
 			}
 		}
-	}
-	if !valid || timeoutMs <= 0 {
-		return ctx, nil, stripTimeoutMs(args)
 	}
 	if !ok || !support.native {
 		args = stripTimeoutMs(args)
@@ -1652,6 +1657,9 @@ func (r *Registry) timeoutSupportFor(name string) (timeoutSupport, bool) {
 	}
 	if s, ok := r.lookupTimeoutSupport(name); ok {
 		return s, true
+	}
+	if _, _, explicit := splitExplicitMCPTool(name); explicit {
+		return timeoutSupport{}, false
 	}
 	if _, ok := r.GetDefinition(name); ok {
 		if s, ok := r.lookupTimeoutSupport(name); ok {
@@ -1680,6 +1688,9 @@ func (r *Registry) lookupTimeoutSupport(name string) (timeoutSupport, bool) {
 	}
 	r.mu.RUnlock()
 
+	if _, _, explicit := splitExplicitMCPTool(name); explicit {
+		return timeoutSupport{}, false
+	}
 	if server, method, resolved, err := r.discoveredMCPIdentity(context.Background(), name); err == nil && resolved {
 		r.mu.RLock()
 		for _, entry := range r.cache {
@@ -1963,12 +1974,19 @@ func (r *Registry) AsyncConfig(name string) (*asynccfg.Config, bool) {
 	return cfg, ok && cfg != nil
 }
 
+func (r *Registry) timeoutToolName(ctx context.Context, name string) (string, string) {
+	if server, method, explicit := splitExplicitMCPTool(name); explicit {
+		return server, method
+	}
+	if server, method, resolved, _ := r.discoveredMCPIdentity(ctx, name); resolved {
+		return server, method
+	}
+	return splitToolName(name)
+}
+
 // ToolTimeout returns a suggested timeout for a given tool name.
 func (r *Registry) ToolTimeout(name string) (time.Duration, bool) {
-	server, method, resolved, _ := r.discoveredMCPIdentity(context.Background(), name)
-	if !resolved {
-		server, method = splitToolName(name)
-	}
+	server, method := r.timeoutToolName(context.Background(), name)
 	if server == "" {
 		return 0, false
 	}

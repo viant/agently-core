@@ -98,12 +98,14 @@ func (r *Registry) cachedManagerCatalog(ctx context.Context, server string) (str
 	return owner.ToolCatalogSnapshot(ctx, conversation, server, opts...)
 }
 
+type toolCatalogSelector interface {
+	ToolCatalogSelect(context.Context, string, string, []string, bool, ...mcpclient.RequestOption) (string, []mcpschema.Tool, error)
+}
+
 // cachedManagerCatalogSelection uses the owning manager's prepared index when
 // available. Older managers retain their original catalog behavior.
 func (r *Registry) cachedManagerCatalogSelection(ctx context.Context, server string, names []string, metadataOnly bool) (string, []mcpschema.Tool, error) {
-	if owner, ok := r.mgr.(interface {
-		ToolCatalogSelect(context.Context, string, string, []string, bool, ...mcpclient.RequestOption) (string, []mcpschema.Tool, error)
-	}); ok {
+	if owner, ok := r.mgr.(toolCatalogSelector); ok {
 		ctx, conversation, opts, available := r.managerCatalogRequest(ctx, server)
 		if !available {
 			return "", nil, nil

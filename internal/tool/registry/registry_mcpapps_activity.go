@@ -13,20 +13,28 @@ import (
 
 // The renderer resource comes from the configured tool catalog under the
 // effective principal. Response metadata and client JSON cannot select it.
-func (r *Registry) resolveMCPAppBinding(ctx context.Context, server, method string) (*mcpapps.AppBinding, bool, error) {
+func (r *Registry) resolveMCPAppBinding(ctx context.Context, server, method string, exactQualified bool) (*mcpapps.AppBinding, bool, error) {
 	if r.mgr == nil {
 		return nil, false, nil
 	}
 	var tools []mcpschema.Tool
 	if r.isInternalServer(server) || r.isPublicToolCatalog(ctx, server) {
 		r.mu.RLock()
-		for _, entry := range r.cache {
-			if entry != nil && entry.mcpDef.Name == method && entry.def.Name == server+"/"+method {
-				tools = append(tools, entry.mcpDef)
-				break
-			}
+		if entry := r.cache[server+"/"+method]; entry != nil && entry.mcpDef.Name == method && entry.def.Name == server+"/"+method {
+			tools = append(tools, entry.mcpDef)
 		}
 		r.mu.RUnlock()
+	} else if exactQualified {
+		// The destination is already explicit. Optional presentation metadata
+		// may come from the caller's prepared index, never a new tools/list.
+		if _, ok := r.mgr.(toolCatalogSelector); !ok {
+			return nil, false, nil
+		}
+		var err error
+		_, tools, err = r.cachedManagerCatalogSelection(ctx, server, []string{method}, true)
+		if err != nil {
+			return nil, false, err
+		}
 	} else {
 		if !r.hasObservedCatalog(ctx, server) {
 			return nil, false, nil

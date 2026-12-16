@@ -137,9 +137,25 @@ func TestMetadataProjectionUsesCurrentCredentialWithoutRetainingCandidates(t *te
 	require.Empty(t, reg.cache)
 }
 
+func TestQualifiedToolKeepsPrivateAppMetadataScoped(t *testing.T) {
+	page, err := catalog.New([]byte(`{"tools":[{"name":"detail","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://sample/detail"}}}]}`), "service")
+	require.NoError(t, err)
+	mgr := &metadataProjectionManager{page: page, credential: "synthetic-first"}
+	registry := &Registry{mgr: mgr}
+	ctx := authctx.WithUserInfo(t.Context(), &authctx.UserInfo{Subject: "alice"})
+	for _, credential := range []string{"synthetic-first", "synthetic-second"} {
+		_, private, err := registry.resolveMCPAppBinding(authctx.WithBearer(ctx, credential), "service", "detail", true)
+		require.NoError(t, err)
+		require.Equal(t, credential == mgr.credential, private)
+	}
+	require.EqualValues(t, 2, mgr.projections.Load())
+	require.Zero(t, mgr.snapshots.Load())
+	require.Empty(t, mgr.getCallsSnapshot())
+}
+
 func TestMetadataProjectionThroughNativeManagerPreservesWarmCatalog(t *testing.T) {
 	t.Setenv("AGENTLY_MCP_SERVERS", "server")
-	var lists atomic.Int64
+	var lists, calls atomic.Int64
 	tools := make([]any, 519)
 	for i := range tools {
 		tools[i] = map[string]any{"name": fmt.Sprintf("measure_%03d", i), "description": "Synthetic measurement", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"scope": map[string]any{"type": "string"}}, "required": []string{"scope"}}, "outputSchema": map[string]any{"type": "object", "properties": map[string]any{"rows": map[string]any{"type": "array"}}}, "_meta": map[string]any{"ui": map[string]any{"visibility": []string{"model"}}}}
@@ -166,6 +182,9 @@ func TestMetadataProjectionThroughNativeManagerPreservesWarmCatalog(t *testing.T
 		case "tools/list":
 			lists.Add(1)
 			result = map[string]any{"tools": tools, "cacheScope": "private", "ttlMs": 0}
+		case "tools/call":
+			calls.Add(1)
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "ok"}}}
 		default:
 			w.WriteHeader(202)
 			return
@@ -201,4 +220,14 @@ func TestMetadataProjectionThroughNativeManagerPreservesWarmCatalog(t *testing.T
 		}
 	}
 	require.EqualValues(t, 1, lists.Load(), "warm metadata and exact hydration reuse the existing manager page")
+	// A fresh credential cannot reuse the discovered page. A configured
+	// operation still goes directly to the producer under that credential.
+	for _, credential := range []string{"synthetic-catalog-credential", "rotated-credential", "rotated-credential"} {
+		request := manager.WithToolCatalogReadSnapshot(manager.WithNamesMemo(authctx.WithBearer(ctx, credential)))
+		value, err := reg.Execute(request, "server:measure_518", map[string]any{"scope": "sample", "timeoutMs": 10000})
+		require.NoError(t, err)
+		require.Equal(t, "ok", value)
+	}
+	require.EqualValues(t, 3, calls.Load())
+	require.EqualValues(t, 1, lists.Load(), "known calls must not refresh the private catalog")
 }
