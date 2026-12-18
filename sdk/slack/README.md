@@ -38,7 +38,7 @@ alone never creates a link.
 | `cli_compatible` | Native prose projection, `[Interactive content]`, frozen CLI-style committed summaries, `[report]` headings |
 | `summary` | The same summary extraction with readable headings without technical markers |
 | `normalized_summary` | Prose and first nonempty authored `markdownBlock.markdown` in each final native committed report |
-| `report_text` | Prose, authored text fields, static tables and single-record KPIs from final `report-document-v1` reports |
+| `report_text` | Prose, authored text fields, static tables, single-record KPIs and status badges from final `report-document-v1` reports |
 
 All modes put the conversation link first when the caller supplies a URL.
 
@@ -116,3 +116,18 @@ limitations return fixed diagnostic codes without payloads.
 
 The caller owns Markdown delivery, chunking, retries, URL construction and access
 control. Present once before persisting an outbox; retry those exact stored parts.
+
+### Static status badges
+
+`report_text` renders `badgesBlock` as an optional heading and an ordered bullet
+list of labels and resolved display values. Forge's existing badge normalization
+owns literal values, first-record `valueField` lookup, explicit `displayValue`,
+formatting and matching rules. The presenter escapes the resolved text; it does
+not render badge colors or infer status meanings. Literal badges need no dataset.
+Declared datasets must resolve to the same report's static JSON records, as for
+tables and KPIs. Missing scalar values follow native Forge formatting.
+
+`displayKey`, `displayValueMap` and `labelMode=field` are outside this projection.
+An unsupported item omits the whole badge block through the existing aggregate
+limitation notice. Other supported report blocks remain in order. The source,
+web presentation and other response modes are unchanged.

@@ -54,7 +54,7 @@ func presentReport(report *sdk.RenderedReportAssembly, mode ResponseMode) (repor
 			fields = []string{"subtitle", "description"}
 		case "compositeBlock", "tabGroupBlock":
 			fields = []string{"description"}
-		case "kpiBlock", "tableBlock":
+		case "kpiBlock", "tableBlock", "badgesBlock":
 			if text, ok := presentStaticBlock(report, block); ok {
 				sections = append(sections, text)
 			} else {

@@ -21,30 +21,35 @@ func presentStaticBlock(report *sdk.RenderedReportAssembly, source map[string]js
 	if !decodeStaticJSON(raw, &block) {
 		return "", false
 	}
-	ref, ok := block["datasetRef"].(string)
-	if !ok {
-		return "", false
-	}
-	data := report.DataSources[strings.TrimSpace(ref)]
-	if data == nil || data.Format != "" && !strings.EqualFold(data.Format, "json") {
-		return "", false
-	}
-	// The first supported shape is a static JSON array of records. The native
-	// assembler has already handled replace/append/patch and source ownership.
-	payload := bytes.TrimSpace(data.Payload)
-	if len(payload) == 0 || payload[0] != '[' {
-		return "", false
-	}
+	kind := textField(source, "kind")
 	var rows []map[string]any
-	if !decodeStaticJSON(payload, &rows) {
-		return "", false
-	}
-	for _, row := range rows {
-		if row == nil {
+	// Literal badges do not require a datasource. A declared source still
+	// uses the same report-owned static dataset path as tables and KPIs.
+	if kind != "badgesBlock" || block["datasetRef"] != nil && block["datasetRef"] != "" {
+		ref, ok := block["datasetRef"].(string)
+		if !ok {
 			return "", false
 		}
+		data := report.DataSources[strings.TrimSpace(ref)]
+		if data == nil || data.Format != "" && !strings.EqualFold(data.Format, "json") {
+			return "", false
+		}
+		// The first supported shape is a static JSON array of records. The native
+		// assembler has already handled replace/append/patch and source ownership.
+		payload := bytes.TrimSpace(data.Payload)
+		if len(payload) == 0 || payload[0] != '[' {
+			return "", false
+		}
+		if !decodeStaticJSON(payload, &rows) {
+			return "", false
+		}
+		for _, row := range rows {
+			if row == nil {
+				return "", false
+			}
+		}
 	}
-	kind := textField(source, "kind")
+
 	if !staticStringFields(block, "datasetRef", "title") {
 		return "", false
 	}
@@ -61,6 +66,9 @@ func presentStaticBlock(report *sdk.RenderedReportAssembly, source map[string]js
 	}
 	if kind == "tableBlock" {
 		return staticTable(block, content)
+	}
+	if kind == "badgesBlock" {
+		return staticBadges(block, content)
 	}
 	return staticKPI(content)
 }
