@@ -85,6 +85,28 @@ Caller code never sees the raw token.
 - [doc/mcp-integration.md](mcp-integration.md) — how auth reaches external tools.
 - [doc/sdk.md](sdk.md) — which SDK surfaces honour OAuth automatically.
 
+## Delegated grants with a provider profile
+
+For a provider that exposes the signed-in account through a bearer-authenticated
+HTTPS endpoint, configure the profile in the trusted workspace provider file.
+
+```yaml
+tokenResponse:
+  tokenURL: https://identity.example.com/token
+  resource: https://api.example.com/mcp
+  userInfo:
+    url: https://api.example.com/me
+    subjectPath: account.id
+```
+
+Set the MCP server's `auth.scopes` to include profile access and the required tool
+permissions. The server checks the confidential client, issuer, token endpoint,
+resource, lifetime and scopes. It sends the bearer only to the configured
+profile URL and requires a nonempty string at the selected JSON path. The
+profile endpoint must reject invalid tokens. Redirects, missing identity and a
+different account on refresh fail the exchange. Reusing an unexpired grant
+does not call the profile endpoint. The policy applies only to server exchanges.
+
 ## Delegated opaque grants with OIDC identity
 
 A provider with opaque access tokens can establish its account identity from a

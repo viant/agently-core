@@ -113,7 +113,7 @@ func TestValidateTokenResponse(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(token)
 			}
-			grant, err := validateTokenResponse(policy, requirement, token, tc.previous, now, nil)
+			grant, err := validateTokenResponse(t.Context(), policy, requirement, token, tc.previous, now, nil)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("validation error = %v", err)
 			}
@@ -123,21 +123,21 @@ func TestValidateTokenResponse(t *testing.T) {
 		})
 	}
 	requirement.Scopes = []string{"tasks:read"}
-	if _, err := validateTokenResponse(policy, requirement, opaqueResponse("user-1", now), nil, now, nil); err == nil {
+	if _, err := validateTokenResponse(t.Context(), policy, requirement, opaqueResponse("user-1", now), nil, now, nil); err == nil {
 		t.Fatal("missing scopes accepted")
 	}
 	previous := &OAuthToken{Subject: "user-1", Scopes: requirement.Scopes}
-	if _, err := validateTokenResponse(policy, requirement, opaqueResponse("user-1", now), previous, now, nil); err != nil {
+	if _, err := validateTokenResponse(t.Context(), policy, requirement, opaqueResponse("user-1", now), previous, now, nil); err != nil {
 		t.Fatal(err)
 	}
 	emptyScopes := opaqueResponse("user-1", now).WithExtra(map[string]interface{}{"scope": "", "data": map[string]interface{}{"gid": "user-1"}})
-	if _, err := validateTokenResponse(policy, requirement, emptyScopes, previous, now, nil); err == nil {
+	if _, err := validateTokenResponse(t.Context(), policy, requirement, emptyScopes, previous, now, nil); err == nil {
 		t.Fatal("explicit scope reduction accepted")
 	}
 }
 
 func TestTokenResponsePolicyPins(t *testing.T) {
-	for _, name := range []string{"valid", "http", "wrong endpoint", "wrong resource", "wrong issuer", "id token", "no secret", "disabled"} {
+	for _, name := range []string{"valid", "http", "wrong endpoint", "wrong resource", "wrong issuer", "id token", "no secret", "disabled", "profile", "http profile", "profile query", "mixed profile", "missing path", "missing scopes"} {
 		t.Run(name, func(t *testing.T) {
 			doc := sampleProviderDoc(false)
 			doc.TokenResponse = &oauthprovider.TokenResponse{TokenURL: "https://idp.example.invalid/token", Resource: "https://mcp.example.invalid/mcp", SubjectPath: "data.gid"}
@@ -165,10 +165,25 @@ func TestTokenResponsePolicyPins(t *testing.T) {
 				cfg.ClientSecret = ""
 			case "disabled":
 				doc.Disabled = true
+			case "profile", "http profile", "profile query", "mixed profile", "missing path", "missing scopes":
+				doc.TokenResponse.SubjectPath = ""
+				doc.TokenResponse.UserInfo = &oauthprovider.UserInfo{URL: fixtureProfileURL, SubjectPath: "id"}
+				switch name {
+				case "http profile":
+					doc.TokenResponse.UserInfo.URL = "http://profile.example.test/me"
+				case "profile query":
+					doc.TokenResponse.UserInfo.URL += "?next=/other"
+				case "mixed profile":
+					doc.TokenResponse.SubjectPath = "id"
+				case "missing path":
+					doc.TokenResponse.UserInfo.SubjectPath = ""
+				case "missing scopes":
+					req.Scopes = nil
+				}
 			}
 			resolver.registry.Invalidate()
 			_, err = tokenResponsePolicy(context.Background(), resolver.registry, resolved, &req, cfg)
-			if (err == nil) != (name == "valid") {
+			if (err == nil) != (name == "valid" || name == "profile") {
 				t.Fatalf("policy error = %v", err)
 			}
 		})

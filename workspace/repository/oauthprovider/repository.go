@@ -41,6 +41,14 @@ type TokenResponse struct {
 	// SubjectFromIDToken requires a verified OIDC identity from the bound exchange.
 	// It is mutually exclusive with SubjectPath and never permits token imports.
 	SubjectFromIDToken bool `yaml:"subjectFromIDToken,omitempty" json:"subjectFromIDToken,omitempty"`
+	// UserInfo resolves the subject at a pinned HTTPS endpoint on each
+	// server exchange. It cannot be combined with either inline source.
+	UserInfo *UserInfo `yaml:"userInfo,omitempty" json:"userInfo,omitempty"`
+}
+
+type UserInfo struct {
+	URL         string `yaml:"url" json:"url"`
+	SubjectPath string `yaml:"subjectPath" json:"subjectPath"`
 }
 
 // Introspection declares the provider's authenticated token-introspection

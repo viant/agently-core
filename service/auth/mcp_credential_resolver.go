@@ -752,7 +752,7 @@ func (r *DelegatedCredentialResolver) refreshDelegated(ctx context.Context, cano
 			identity, err = verifyTokenResponseIdentity(ctx, resolved, refreshed, "", oauthCfg.ClientID, r.now(), verifier)
 		}
 		if err == nil {
-			responseGrant, err = validateTokenResponse(responsePolicy, requirement, refreshed, stored, r.now(), identity)
+			responseGrant, err = validateTokenResponse(exchangeCtx, responsePolicy, requirement, refreshed, stored, r.now(), identity)
 		}
 		if err != nil {
 			release()

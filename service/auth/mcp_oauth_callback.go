@@ -567,7 +567,7 @@ func (s *mcpLinkService) completeCallback(ctx context.Context, code, stateBlob s
 			identity, err = verifyTokenResponseIdentity(ctx, link.resolved, token, payload.Nonce, oauthCfg.ClientID, s.now(), s.verifyJWT)
 		}
 		if err == nil {
-			grant, err = validateTokenResponse(responsePolicy, link.requirement, token, nil, s.now(), identity)
+			grant, err = validateTokenResponse(exchangeCtx, responsePolicy, link.requirement, token, nil, s.now(), identity)
 		}
 	} else {
 		grant, err = s.validateGrant(ctx, link, token, payload.Nonce)

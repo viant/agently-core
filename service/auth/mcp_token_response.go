@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -51,7 +53,18 @@ func tokenResponsePolicy(ctx context.Context, registry *providerregistry.Registr
 	if authcfg.NormalizeIssuer(requirement.Issuer) != authcfg.NormalizeIssuer(doc.Issuer) || strings.TrimSpace(doc.Issuer) == "" {
 		return nil, fmt.Errorf("token-response issuer does not match the provider")
 	}
-	if (strings.TrimSpace(policy.SubjectPath) != "") == policy.SubjectFromIDToken {
+	if profile := policy.UserInfo; profile != nil {
+		if policy.SubjectPath != "" || policy.SubjectFromIDToken || strings.TrimSpace(profile.SubjectPath) == "" {
+			return nil, fmt.Errorf("token-response requires a single subject source and a userInfo subject path")
+		}
+		u, err := url.Parse(profile.URL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(profile.URL, "#") {
+			return nil, fmt.Errorf("token-response requires a pinned HTTPS userInfo endpoint")
+		}
+		if len(normalizeScopes(requirement.Scopes)) == 0 {
+			return nil, fmt.Errorf("userInfo requires explicit MCP scopes")
+		}
+	} else if (strings.TrimSpace(policy.SubjectPath) != "") == policy.SubjectFromIDToken {
 		return nil, fmt.Errorf("token-response requires exactly one of subjectPath or subjectFromIDToken")
 	}
 	if policy.SubjectFromIDToken && !scopesCover(requirement.Scopes, []string{"openid"}) {
@@ -60,9 +73,9 @@ func tokenResponsePolicy(ctx context.Context, registry *providerregistry.Registr
 	return policy, nil
 }
 
-func tokenResponseSubject(token *oauth2.Token, path string) string {
+func tokenResponseSubject(lookup func(string) any, path string) string {
 	parts := strings.Split(path, ".")
-	var value interface{} = token.Extra(parts[0])
+	value := lookup(parts[0])
 	for _, part := range parts[1:] {
 		object, ok := value.(map[string]interface{})
 		if !ok {
@@ -76,21 +89,37 @@ func tokenResponseSubject(token *oauth2.Token, path string) string {
 
 // validateTokenResponse receives only a response from an authenticated server
 // exchange. Issuer/resource come from its pinned provider policy, not decoded
-// token claims. The subject and lifetime come from the HTTPS token response.
-// Refresh responses may omit a subject/scopes, retaining the original grant.
-func validateTokenResponse(policy *oauthprovider.TokenResponse, requirement *authcfg.Requirement, token *oauth2.Token, previous *OAuthToken, now time.Time, identity *verifiedGrant) (*verifiedGrant, error) {
+// token claims. A configured userInfo endpoint must confirm the account on
+// every exchange, including refreshes with no subject in the token response.
+func validateTokenResponse(ctx context.Context, policy *oauthprovider.TokenResponse, requirement *authcfg.Requirement, token *oauth2.Token, previous *OAuthToken, now time.Time, identity *verifiedGrant) (*verifiedGrant, error) {
 	if token == nil || strings.TrimSpace(token.AccessToken) == "" || !strings.EqualFold(token.TokenType, "bearer") || !token.Expiry.After(now) {
 		return nil, fmt.Errorf("token response requires a bearer access token with a future expiration")
 	}
-	subject := tokenResponseSubject(token, policy.SubjectPath)
-	if policy.SubjectFromIDToken {
-		subject = ""
+	scopes, present := oauthResponseScopes(token)
+	// A refresh may omit unchanged scopes. An explicit reduction is binding.
+	if !present && token.Extra("scope") == nil && previous != nil {
+		scopes = previous.Scopes
+	}
+	if !scopesCover(scopes, requirement.Scopes) {
+		return nil, fmt.Errorf("token response scopes do not cover the MCP requirement")
+	}
+	var subject string
+	switch {
+	case policy.UserInfo != nil:
+		var err error
+		subject, err = fetchTokenSubject(ctx, policy.UserInfo, token)
+		if err != nil {
+			return nil, err
+		}
+	case policy.SubjectFromIDToken:
 		if identity != nil {
 			subject = identity.subject
 		}
 		if subject == "" && previous == nil {
 			return nil, fmt.Errorf("token response requires a verified OIDC identity")
 		}
+	default:
+		subject = tokenResponseSubject(token.Extra, policy.SubjectPath)
 	}
 	if previous != nil {
 		if subject != "" && subject != previous.Subject {
@@ -103,29 +132,61 @@ func validateTokenResponse(policy *oauthprovider.TokenResponse, requirement *aut
 	if subject == "" {
 		return nil, fmt.Errorf("token response carries no provider subject at %q", policy.SubjectPath)
 	}
-	scopes, present := oauthResponseScopes(token)
-	// An explicit empty scope is a reduction, not an omitted response field.
-	present = present || token.Extra("scope") != nil
-	if !present && previous != nil {
-		scopes = previous.Scopes
-	}
-	if !scopesCover(scopes, requirement.Scopes) {
-		return nil, fmt.Errorf("token response scopes do not cover the MCP requirement")
-	}
 	return &verifiedGrant{
 		issuer: authcfg.NormalizeIssuer(requirement.Issuer), subject: subject,
 		scopes: normalizeScopes(scopes), accessExpiresAt: token.Expiry,
 	}, nil
 }
 
+// fetchTokenSubject is only called for the server's own bound exchange.
+// Never use a profile URL or identity supplied by a caller or by token extras.
+func fetchTokenSubject(ctx context.Context, profile *oauthprovider.UserInfo, token *oauth2.Token) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, profile.URL, nil)
+	if err != nil {
+		return "", fmt.Errorf("invalid userInfo request")
+	}
+	req.Header.Set("Accept", "application/json")
+	token.SetAuthHeader(req)
+	client := pinnedOAuthClient(ctx)
+	client.Jar = nil
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("userInfo request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("userInfo returned HTTP %d", resp.StatusCode)
+	}
+	const limit = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return "", fmt.Errorf("read userInfo: %w", err)
+	}
+	var fields map[string]any
+	if len(body) > limit || json.Unmarshal(body, &fields) != nil {
+		return "", fmt.Errorf("invalid userInfo response")
+	}
+	subject := tokenResponseSubject(func(key string) any { return fields[key] }, profile.SubjectPath)
+	if subject == "" {
+		return "", fmt.Errorf("userInfo subject missing")
+	}
+	return subject, nil
+}
+
 // Keep the endpoint pin effective across HTTP redirects. Preserve configured
 // transports (including test transports) while rejecting token redirects.
 func pinnedTokenExchangeContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, pinnedOAuthClient(ctx))
+}
+
+func pinnedOAuthClient(ctx context.Context) *http.Client {
 	client := &http.Client{Timeout: 30 * time.Second}
 	if configured, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && configured != nil {
 		copy := *configured
 		client = &copy
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return context.WithValue(ctx, oauth2.HTTPClient, client)
+	return client
 }
