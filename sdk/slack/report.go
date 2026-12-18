@@ -7,9 +7,9 @@ import (
 	"github.com/viant/agently-core/sdk"
 )
 
-// Read only authored text, not arbitrary string values in datasets, chart
-// options, expressions or browser configuration. Source is already assembled
-// by the native SDK; this code does not validate or apply transactions.
+// Source and static datasets are already assembled by the native SDK. This
+// presenter reads authored text and supported static blocks; it never executes
+// expressions, fetches data, or applies report transactions.
 type authoredReport struct {
 	Title, Subtitle, Description string
 	Blocks                       []map[string]json.RawMessage
@@ -54,8 +54,14 @@ func presentReport(report *sdk.RenderedReportAssembly, mode ResponseMode) (repor
 			fields = []string{"subtitle", "description"}
 		case "compositeBlock", "tabGroupBlock":
 			fields = []string{"description"}
-		case "chartBlock", "kpiBlock", "tableBlock":
-			// Browser-only data presentation is intentionally omitted.
+		case "kpiBlock", "tableBlock":
+			if text, ok := presentStaticBlock(report, block); ok {
+				sections = append(sections, text)
+			} else {
+				limit = max(limit, presentationOmitted)
+			}
+			continue
+		case "chartBlock":
 			limit = max(limit, presentationOmitted)
 			continue
 		default:

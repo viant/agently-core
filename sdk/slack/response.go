@@ -189,7 +189,11 @@ func presentMessage(content string, mode ResponseMode) (string, presentationLimi
 			if _, hidden := sdk.ProjectTextContent(part.Text, ""); hidden {
 				limit = presentationIncomplete
 			}
-			if part.Kind == "forgeUI" || part.Kind == "forgeData" {
+			// Bound version-2 datasets are inputs to the assembled report, not
+			// standalone authored content. report_text accounts for omitted
+			// widgets itself; merely carrying their data is not an omission.
+			boundStaticData := mode == ResponseReportText && part.Data != nil && part.Data.Version == 2 && strings.TrimSpace(part.Data.ReportRef) != ""
+			if part.Kind == "forgeUI" || part.Kind == "forgeData" && !boundStaticData {
 				limit = max(limit, presentationOmitted)
 			}
 			if part.Data != nil && part.Data.Version != 2 {

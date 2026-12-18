@@ -38,7 +38,7 @@ alone never creates a link.
 | `cli_compatible` | Native prose projection, `[Interactive content]`, frozen CLI-style committed summaries, `[report]` headings |
 | `summary` | The same summary extraction with readable headings without technical markers |
 | `normalized_summary` | Prose and first nonempty authored `markdownBlock.markdown` in each final native committed report |
-| `report_text` | Prose and authored text fields from final `report-document-v1` reports |
+| `report_text` | Prose, authored text fields, static tables and single-record KPIs from final `report-document-v1` reports |
 
 All modes put the conversation link first when the caller supplies a URL.
 
@@ -59,8 +59,44 @@ with an explicit truncation notice.
 title/subtitle/description and text from markdown, info panels, callouts,
 sections, composites and tab groups in the native flat block order. References
 are not followed again. All authored sections are included; browser visibility
-is not emulated. KPI values, tables, charts, datasets and expressions are not
-evaluated or converted, and other report grammars are not lowered to prose.
+is not emulated. Static tables become Markdown tables in declared column and row
+order. Their cells use Forge's native source/display key resolution. Single-record
+KPIs become a bold label and value, with an optional suffix and same-row secondary
+value. Declared formats use Forge's opt-in `fenced.FormatTextValue`; unformatted
+scalar text and number tokens retain their spelling, including long identifiers. Null and
+missing cell values appear as an em dash. Empty tables show `No data.`
+
+Numeric formats supported by this projection are `currency`, `currency2`,
+`percent`, `percentFraction`, `percentFraction2`, `integer`, `compact`,
+`compactNumber`, `number`, `number0`, `number1`, `number2` and `number5`.
+`number` and `number5` group thousands with commas and keep their existing maximum
+of three and five fractional digits. `number0` has no fractional digits,
+`number1` has exactly one, and `number2` has up to two. `currency2` uses USD and
+exactly two fractional digits; `percentFraction2` multiplies a fraction by 100
+and appends `%` with exactly two fractional digits. For example, `0.125` becomes
+`12.50%`, and `901214` with `number` becomes `901,214`.
+
+Literal formats are empty, `text`, `id`, `raw` and `plain`. Their values retain
+their spelling without grouping. Forge owns the supported-format decision;
+unrecognized formats omit the whole element instead of using a generic fallback.
+Other Forge callers continue to use their existing formatter unless they
+explicitly choose the text-formatting API.
+
+Only JSON arrays of records from the native assembly's bound static datasets are
+read. Dataset transactions and ownership stay with the native normalizer. This
+presenter performs no fetches, calculations or expression evaluation. Multi-record
+KPIs, conditional/cross-dataset secondary values, mapped display dictionaries,
+CSV inputs and nonscalar cells are outside this initial conversion capability.
+KPI body templates or presentation modes other than the default/card, and table
+pivot, hierarchy or summary-row declarations, also omit the whole element.
+Charts and other report grammars remain omitted. Table data and labels are literal
+Markdown text: pipes are escaped and embedded line breaks become spaces.
+
+Each table or KPI is converted atomically. If an element cannot be represented,
+its entire output, including its heading and any preceding rows, is omitted.
+Other supported elements and prose remain in order. Existing limitation notices
+are aggregated once; a fully supported report does not get a notice merely for
+carrying its bound dataset. The canonical source and datasets are never mutated.
 
 Non-raw modes use the native complete-text projector to hide recognized rich
 payloads, including malformed/open fences; they never fall back to raw JSON.

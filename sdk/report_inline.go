@@ -326,7 +326,7 @@ func applyInlineData(state *inlineReportState, data *RenderedData) error {
 		return fmt.Errorf("%s requires JSON data", mode)
 	}
 	var before, incoming interface{}
-	if json.Unmarshal(existing.Payload, &before) != nil || json.Unmarshal(data.Payload, &incoming) != nil {
+	if decodeInlineDataValue(existing.Payload, &before) != nil || decodeInlineDataValue(data.Payload, &incoming) != nil {
 		return fmt.Errorf("%s requires valid JSON data", mode)
 	}
 	switch mode {
@@ -350,6 +350,21 @@ func applyInlineData(state *inlineReportState, data *RenderedData) error {
 	}
 	next.Payload, _ = json.Marshal(incoming)
 	state.assembly.DataSources[id] = &next
+	return nil
+}
+
+// Dataset updates preserve JSON number tokens, just like replace does. Decoding
+// through float64 here would change large literal identifiers before any client
+// can present them, even when the client requests no numeric formatting.
+func decodeInlineDataValue(raw json.RawMessage, value any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("unexpected trailing dataset content")
+	}
 	return nil
 }
 

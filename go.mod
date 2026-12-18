@@ -35,7 +35,7 @@ require (
 	github.com/viant/bindly v0.4.1
 	github.com/viant/datly v1.1.1-0.20261016055322-cb93264907d4
 	github.com/viant/embedius v0.5.8-0.20261108015858-2dbb2e0a515a
-	github.com/viant/forge v0.3.47-0.20261124183246-1ebb62c72815
+	github.com/viant/forge v0.3.47-0.20261218131448-fb521e4cfc64
 	github.com/viant/gds v0.6.0
 	github.com/viant/gosh v0.3.1
 	github.com/viant/jsonrpc v0.25.2-0.20261113180529-6b4100cf455d
@@ -160,7 +160,7 @@ require (
 	github.com/viant/govalidator v0.3.4 // indirect
 	github.com/viant/igo v0.2.0 // indirect
 	github.com/viant/sqlite-vec v0.3.1 // indirect
-	github.com/viant/sqlparser v0.13.1 // indirect
+	github.com/viant/sqlparser v0.13.1
 	github.com/viant/sqlx v0.26.2-0.20261028024456-7f52e55c52a2
 	github.com/viant/structology v0.10.1
 	github.com/viant/structql v0.5.5 // indirect
