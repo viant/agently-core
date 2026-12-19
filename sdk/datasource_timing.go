@@ -19,6 +19,8 @@ var datasourceTimingPhaseNames = []struct {
 	name  string
 }{
 	{"report.resource.entry", "report_entry"},
+	{"datasource.response.encode", "ds_encode"},
+	{"datasource.response.gzip", "ds_gzip"},
 	{"report.resource.total", "report_total"},
 	{"report.resource.select", "report_select"},
 	{"report.resource.compile", "report_compile"},

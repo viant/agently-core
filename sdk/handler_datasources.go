@@ -101,10 +101,10 @@ func handleFetchDatasourceWithBindings(client Backend, bindings *PublishedWindow
 			}
 			out, err = client.FetchDatasource(ctx, &in)
 		}
-		if perf {
-			setDatasourceTimingHeader(w, timings, started)
-		}
 		if err != nil {
+			if perf {
+				setDatasourceTimingHeader(w, timings, started)
+			}
 			resource := in.Resource
 			if handled {
 				resource = nil
@@ -118,7 +118,32 @@ func handleFetchDatasourceWithBindings(client Backend, bindings *PublishedWindow
 		if out.Rows == nil {
 			out.Rows = make([]map[string]interface{}, 0)
 		}
-		httpJSON(w, http.StatusOK, out)
+		encode := observe.Start(ctx, "datasource.response.encode", observe.Labels{})
+		payload := encodeHTTPJSON(w, out)
+		if payload == nil {
+			encode.End(observe.Error, observe.CacheUnknown)
+			return
+		}
+		encode.End(observe.OK, observe.CacheUnknown)
+		w.Header().Add("Vary", "Accept-Encoding")
+		if len(payload) > datasourceGzipThreshold && w.Header().Get("Content-Encoding") == "" && acceptsDatasourceGzip(r.Header) {
+			span := observe.Start(ctx, "datasource.response.gzip", observe.Labels{})
+			compressed, err := gzipDatasource(payload)
+			span.End(observe.OutcomeFor(err), observe.CacheUnknown)
+			if err != nil {
+				log.Printf("sdk datasource gzip failed: %v", err)
+				http.Error(w, "Response compression failed", http.StatusInternalServerError)
+				return
+			}
+			payload = compressed
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Del("Content-Length")
+		}
+		if perf {
+			setDatasourceTimingHeader(w, timings, started)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
 	}
 }
 
