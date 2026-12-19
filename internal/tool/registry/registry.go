@@ -40,6 +40,7 @@ import (
 	runtimerequestctx "github.com/viant/agently-core/runtime/requestctx"
 	mcpschema "github.com/viant/mcp-protocol/schema"
 	mcpclient "github.com/viant/mcp/client"
+	authconfig "github.com/viant/mcp/client/auth/config"
 
 	localmcp "github.com/viant/agently-core/protocol/mcp/localclient"
 	mcpproxy "github.com/viant/agently-core/protocol/mcp/proxy"
@@ -1203,12 +1204,40 @@ func (r *Registry) Execute(ctx context.Context, name string, args map[string]int
 		return "", err
 	}
 	artifactDispatch := dispatchpayload.HasArtifactReference(callArgs) || dispatchpayload.Active(ctx) || outputPolicy != nil
-	if mcpapps.Active(ctx) || artifactDispatch {
-		options = append(options, mcpclient.WithNoRetry())
-	}
 	maxAttempts := 3 // initial + 2 retries
-	if protected || mcpapps.Active(ctx) || artifactDispatch {
+	if protected || mcpapps.Active(ctx) || artifactDispatch || authconfig.NoRetry(ctx) {
+		options = append(options, mcpclient.WithNoRetry())
 		maxAttempts = 1
+	}
+	// Exact dispatch uses cli directly. The proxy is only used for normalized
+	// names. Both must follow the same scoped replacement after a pool eviction.
+	recoverClient := func(cause error, attempt int, transport bool) (bool, error) {
+		if hasInternalClient || r.mgr == nil || attempt+1 >= maxAttempts || ctx.Err() != nil ||
+			errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+			return false, cause
+		}
+		var next mcpclient.Interface
+		var recoveryErr error
+		switch {
+		case transport && cause.Error() == "mcp manager: client is closed":
+			// The pinned pool returns this untyped error before dispatch. Another
+			// caller retired our lease. Get its replacement without invalidating
+			// the replacement or refreshing the tool catalog again.
+			next, recoveryErr = r.mgr.Get(ctx, convID, server)
+		case isReconnectableError(cause):
+			next, recoveryErr = r.mgr.Reconnect(ctx, convID, server)
+		default:
+			return false, cause
+		}
+		if recoveryErr != nil {
+			return false, errors.Join(cause, fmt.Errorf("recover MCP client: %w", recoveryErr))
+		}
+		if next == nil {
+			return false, cause
+		}
+		cli = next
+		px, _ = mcpproxy.NewProxy(ctx, server, cli)
+		return true, nil
 	}
 	var appBinding *mcpapps.AppBinding
 	appActivity := false
@@ -1348,24 +1377,11 @@ func (r *Registry) Execute(ctx context.Context, name string, args map[string]int
 					terr = &mcpAppToolError{cause: terr, status: status, code: safeToolErrorCode(status, res)}
 				}
 				debugMCPExecf("registry calltool tool-error server=%s base=%s attempt=%d err=%v content=%d structured=%d", server, baseName, attempt+1, terr, len(res.Content), structuredContentSize(res.StructuredContent))
-				if r.mgr != nil && isReconnectableError(terr) && attempt < maxAttempts-1 {
-					// reconnect and retry
-					log.Printf("[warn][mcp-client-pool] reconnect requested server=%q scope_type=conversation conv_id=%q reason=tool_error attempt=%d err=%v",
-						server, convID, attempt+1, terr)
-					if _, rerr := r.mgr.Reconnect(ctx, convID, server); rerr == nil {
-						if ncli, gerr := r.mgr.Get(ctx, convID, server); gerr == nil {
-							px, _ = mcpproxy.NewProxy(ctx, server, ncli)
-							continue
-						} else {
-							log.Printf("[warn][mcp-client-pool] reconnect get failed server=%q scope_type=conversation conv_id=%q attempt=%d err=%v",
-								server, convID, attempt+1, gerr)
-						}
-					} else {
-						log.Printf("[warn][mcp-client-pool] reconnect failed server=%q scope_type=conversation conv_id=%q attempt=%d err=%v",
-							server, convID, attempt+1, rerr)
-					}
+				if retry, failure := recoverClient(terr, attempt, false); retry {
+					continue
+				} else {
+					return "", failure
 				}
-				return "", terr
 			}
 			break
 		}
@@ -1373,22 +1389,11 @@ func (r *Registry) Execute(ctx context.Context, name string, args map[string]int
 		if err != nil && protected {
 			protectionAmbiguous = true
 		}
-		if r.mgr != nil && isReconnectableError(err) && attempt < maxAttempts-1 {
-			log.Printf("[warn][mcp-client-pool] reconnect requested server=%q scope_type=conversation conv_id=%q reason=transport_error attempt=%d err=%v",
-				server, convID, attempt+1, err)
-			if _, rerr := r.mgr.Reconnect(ctx, convID, server); rerr == nil {
-				if ncli, gerr := r.mgr.Get(ctx, convID, server); gerr == nil {
-					px, _ = mcpproxy.NewProxy(ctx, server, ncli)
-					continue
-				} else {
-					log.Printf("[warn][mcp-client-pool] reconnect get failed server=%q scope_type=conversation conv_id=%q attempt=%d err=%v",
-						server, convID, attempt+1, gerr)
-				}
-			} else {
-				log.Printf("[warn][mcp-client-pool] reconnect failed server=%q scope_type=conversation conv_id=%q attempt=%d err=%v",
-					server, convID, attempt+1, rerr)
-			}
+		retry, failure := recoverClient(err, attempt, true)
+		if retry {
+			continue
 		}
+		err = failure
 		// Non-reconnectable or reconnect failed
 		debugMCPExecf("registry calltool returning transport error server=%s base=%s elapsed=%s err=%v", server, baseName, time.Since(execStart).Round(time.Millisecond), err)
 		return "", mcpauth.WrapError(err)

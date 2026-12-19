@@ -5,6 +5,7 @@ import (
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	identity "github.com/viant/agently-core/protocol/resource"
 	"github.com/viant/forge/backend/types"
+	authconfig "github.com/viant/mcp/client/auth/config"
 	"strings"
 )
 
@@ -64,7 +65,8 @@ func (s *Service) operateDeclared(ctx context.Context, ds *dsproto.DataSource, n
 		}
 	}
 	args := expandNestedArgs(mergeArgs(inputs, backend.Pinned))
-	value, err := s.runBackend(ctx, &selected, args)
+	// A lost response leaves an operation outcome unknown. Never replay it.
+	value, err := s.runBackend(authconfig.WithNoRetry(ctx), &selected, args)
 	if err != nil {
 		return nil, err
 	}

@@ -300,8 +300,8 @@ func TestExecute_ReconnectRetryUsesConversationScope(t *testing.T) {
 	if out != "ok" {
 		t.Fatalf("Execute() output = %q, want %q", out, "ok")
 	}
-	if len(mgr.getCalls) != 2 {
-		t.Fatalf("expected 2 Get calls, got %+v", mgr.getCalls)
+	if len(mgr.getCalls) != 1 {
+		t.Fatalf("expected 1 Get call, got %+v", mgr.getCalls)
 	}
 	if len(mgr.reconnectCalls) != 1 {
 		t.Fatalf("expected 1 Reconnect call, got %+v", mgr.reconnectCalls)
@@ -331,8 +331,8 @@ func TestExecute_StopsAfterReconnectableErrorRetryExhaustion(t *testing.T) {
 	if !strings.Contains(strings.ToLower(err.Error()), "eof") {
 		t.Fatalf("expected final EOF error, got %v", err)
 	}
-	if len(mgr.getCalls) != 3 {
-		t.Fatalf("expected 3 Get calls, got %+v", mgr.getCalls)
+	if len(mgr.getCalls) != 1 {
+		t.Fatalf("expected 1 Get call, got %+v", mgr.getCalls)
 	}
 	if len(mgr.reconnectCalls) != 2 {
 		t.Fatalf("expected 2 Reconnect calls, got %+v", mgr.reconnectCalls)
