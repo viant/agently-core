@@ -7,6 +7,7 @@ import (
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"github.com/viant/agently-core/protocol/primitive/observe"
 	"github.com/viant/agently-core/runtime/requestctx"
+	shared "github.com/viant/forge/backend/datasource"
 )
 
 // FetchPublished executes an exact datasource descriptor from an admitted,
@@ -21,7 +22,7 @@ func (s *Service) FetchPublished(ctx context.Context, ds *dsproto.DataSource, in
 		return nil, fmt.Errorf("published datasource unavailable")
 	}
 	switch ds.Backend.Kind {
-	case dsproto.BackendInline, dsproto.BackendMCPTool:
+	case dsproto.BackendInline, dsproto.BackendMCPTool, dsproto.BackendMCPTools, dsproto.BackendMCPFanout:
 	default:
 		return nil, fmt.Errorf("published datasource backend %q unsupported", ds.Backend.Kind)
 	}
@@ -30,6 +31,24 @@ func (s *Service) FetchPublished(ctx context.Context, ds *dsproto.DataSource, in
 	}
 	if s.executionContext != nil {
 		ctx = s.executionContext(ctx)
+	}
+	if ds.Backend.Kind == dsproto.BackendMCPTools || ds.Backend.Kind == dsproto.BackendMCPFanout {
+		// Give Forge only the descriptor admitted for this request. A shared
+		// store keyed by ID could resolve another window's revision. The native
+		// reader owns seed binding, child dispatch and projection as one read.
+		store := shared.NewMemoryStore()
+		store.Put(ds)
+		reader := shared.New(shared.Options{Store: store, Executor: s.executor, DisableCache: true})
+		timing := observe.Start(ctx, "datasource.published.backend", observe.Labels{Kind: "datasource"})
+		defer func() { timing.End(observe.OutcomeFor(fetchErr), observe.CacheBypass) }()
+		result, err := reader.Fetch(ctx, ds.ID, inputs, shared.FetchOptions{WindowParameters: windowParameters})
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 	ctx = requestctx.WithWindowParameters(ctx, windowParameters)
 	// A published MCP descriptor is already selected by the server-side

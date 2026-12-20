@@ -33,6 +33,11 @@ func cohortTestContext(owner, session string) context.Context {
 func cohortTestRegistry(t *testing.T, execute PublishedDatasourceExecute) (*PublishedWindowBindings, *int, *bool) {
 	t.Helper()
 	descriptor := &dsproto.DataSource{ID: "connectors", DataSource: types.DataSource{Selectors: &types.Selectors{Data: "items"}}, Backend: &dsproto.Backend{Kind: dsproto.BackendMCPTool, Service: "studio", Method: "sdk.connectors.list"}}
+	return cohortRegistryForDescriptor(t, execute, descriptor)
+}
+
+func cohortRegistryForDescriptor(t *testing.T, execute PublishedDatasourceExecute, descriptor *dsproto.DataSource) (*PublishedWindowBindings, *int, *bool) {
+	t.Helper()
 	raw, err := json.Marshal(descriptor)
 	if err != nil {
 		t.Fatal(err)
@@ -256,4 +261,55 @@ func TestPublishedWindowIDCollisionAllowsOnlyFreshSessionAdmission(t *testing.T)
 	require.True(t, handled)
 	require.Nil(t, result)
 	require.Equal(t, before, calls)
+}
+
+func TestPublishedDatasourceGroupedHTTP(t *testing.T) {
+	descriptor := &dsproto.DataSource{ID: "connectors", Backend: &dsproto.Backend{Kind: dsproto.BackendMCPFanout, Fanout: &dsproto.MCPFanout{
+		Seed:          dsproto.MCPCall{Service: "directory", Method: "visible"},
+		ItemsSelector: "data",
+		Call:          dsproto.MCPCall{Service: "catalog", Method: "read", Args: map[string]string{"id": "item.id"}},
+		ResultRows:    "data", FieldMap: map[string]string{"name": "result.name"},
+	}}}
+	for _, tc := range []struct {
+		name                 string
+		seedErr              error
+		revoke               bool
+		status, opens, calls int
+	}{
+		{"visible", nil, false, http.StatusOK, 2, 2},
+		{"authentication", &dsproto.UpstreamAuthorizationError{Status: 401}, false, http.StatusUnauthorized, 1, 1},
+		{"denial", &dsproto.UpstreamAuthorizationError{Status: 403}, false, http.StatusForbidden, 1, 1},
+		{"deadline", context.DeadlineExceeded, false, http.StatusGatewayTimeout, 1, 1},
+		{"cancel", context.Canceled, false, http.StatusRequestTimeout, 1, 1},
+		{"revoked during read", nil, true, http.StatusForbidden, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var revoked *bool
+			calls := 0
+			tool := datasourceErrorExecutor(func(ctx context.Context, name string, args map[string]any) (string, error) {
+				calls++
+				if name == "directory:visible" {
+					return `{"data":[{"id":4}]}`, tc.seedErr
+				}
+				if name != "catalog:read" || args["id"] != float64(4) {
+					return "", context.Canceled
+				}
+				*revoked = tc.revoke
+				return `{"data":[{"name":"scoped-row"}]}`, nil
+			})
+			backend := &backendClient{datasourceSvc: dssvc.New(dssvc.Options{Executor: tool})}
+			registry, opens, denied := cohortRegistryForDescriptor(t, backend.FetchPublishedDatasource, descriptor)
+			revoked = denied
+			request := httptest.NewRequest(http.MethodPost, "/v1/api/datasources/connectors/fetch?cohort=1&windowId=window-1", strings.NewReader(`{"inputs":{"id":9}}`))
+			request.SetPathValue("id", "connectors")
+			request.Header.Set("Mcp-Session-Id", "session-1")
+			request = request.WithContext(context.WithValue(request.Context(), cohortOwnerKey{}, "alice"))
+			response := httptest.NewRecorder()
+			handleFetchDatasourceWithBindings(backend, registry)(response, request)
+			require.Equal(t, tc.status, response.Code, response.Body.String())
+			require.Equal(t, tc.calls, calls)
+			require.Equal(t, tc.opens, *opens)
+			require.Equal(t, tc.status == http.StatusOK, strings.Contains(response.Body.String(), "scoped-row"))
+		})
+	}
 }

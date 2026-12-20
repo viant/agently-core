@@ -3,10 +3,14 @@ package datasource
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"github.com/viant/agently-core/protocol/primitive/observe"
+	"github.com/viant/agently-core/runtime/requestctx"
 	"github.com/viant/forge/backend/types"
 )
 
@@ -68,5 +72,134 @@ func TestFetchPublishedInlineStateNeverCallsTool(t *testing.T) {
 	result, err := service.FetchPublished(context.Background(), source, nil, nil)
 	if err != nil || len(result.Rows) != 1 || executor.calls != 0 {
 		t.Fatalf("inline fetch: %+v %v calls=%d", result, err, executor.calls)
+	}
+}
+
+func TestFetchPublishedGroupedCalls(t *testing.T) {
+	var calls atomic.Int32
+	var fail atomic.Bool
+	failure := errors.New("reader unavailable")
+	service := New(Options{
+		ReadContext: func(context.Context) (context.Context, error) { t.Fatal("metadata lookup"); return nil, nil },
+		Authorize:   func(context.Context, string, map[string]any) error { t.Fatal("local producer check"); return nil },
+		Executor: deliveryExecutor(func(ctx context.Context, name string, args map[string]any) (string, error) {
+			calls.Add(1)
+			if requestctx.WindowParametersFromContext(ctx)["page"] != "a" || args["limit"] != 3 {
+				return "", errors.New("missing context or pinned input")
+			}
+			if fail.Load() && name == "catalog:second" {
+				return "", failure
+			}
+			return `{"data":[{"value":"` + name + `"}]}`, nil
+		}),
+	})
+	ds := &dsproto.DataSource{ID: "entries", Backend: &dsproto.Backend{Kind: dsproto.BackendMCPTools,
+		Pinned: map[string]any{"limit": 3},
+		Calls: []dsproto.MCPCall{
+			{Service: "catalog", Method: "first", Args: map[string]string{"limit": "inputs.limit"}, FieldMap: map[string]string{"title": "value"}},
+			{Service: "catalog", Method: "second", Args: map[string]string{"limit": "inputs.limit"}, FieldMap: map[string]string{"title": "value"}},
+		}}}
+	fetch := func() (*dsproto.FetchResult, error) {
+		return service.FetchPublished(context.Background(), ds, map[string]any{"limit": 9}, map[string]any{"page": "a"})
+	}
+	result, err := fetch()
+	require.NoError(t, err)
+	require.Equal(t, []map[string]any{{"title": "catalog:first"}, {"title": "catalog:second"}}, result.Rows)
+	require.Nil(t, result.Cache)
+	fail.Store(true)
+	result, err = fetch()
+	require.ErrorIs(t, err, failure)
+	require.Nil(t, result)
+	require.EqualValues(t, 4, calls.Load())
+}
+
+func TestFetchPublishedSeededRows(t *testing.T) {
+	ds := &dsproto.DataSource{ID: "entries", Backend: &dsproto.Backend{Kind: dsproto.BackendMCPFanout, Fanout: &dsproto.MCPFanout{
+		Seed:          dsproto.MCPCall{Service: "directory", Method: "visible", Args: map[string]string{"id": "inputs.requested"}},
+		ItemsSelector: "data",
+		Call:          dsproto.MCPCall{Service: "catalog", Method: "list", Args: map[string]string{"scope.ids.0": "item.id"}},
+		ResultRows:    "data", FieldMap: map[string]string{"label": "result.label", "owner": "item.id"},
+	}}}
+	for _, tc := range []struct {
+		name, seed     string
+		err, wantErr   error
+		cancel         bool
+		children, rows int
+	}{
+		{name: "visible", seed: `{"data":[{"id":7}]}`, children: 1, rows: 2},
+		{name: "empty", seed: `{"data":[]}`},
+		{name: "denied", err: &dsproto.UpstreamAuthorizationError{Status: 403}, wantErr: dsproto.ErrDatasourceDenied},
+		{name: "timeout", err: context.DeadlineExceeded, wantErr: context.DeadlineExceeded},
+		{name: "cancel after seed", seed: `{"data":[{"id":7}]}`, cancel: true, wantErr: context.Canceled},
+		{name: "missing identity", seed: `{"data":[{}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var seeds, children atomic.Int32
+			service := New(Options{Executor: deliveryExecutor(func(_ context.Context, name string, args map[string]any) (string, error) {
+				if name == "directory:visible" {
+					seeds.Add(1)
+					if args["id"] != 7 {
+						return "", errors.New("unexpected selection")
+					}
+					if tc.cancel {
+						cancel()
+					}
+					return tc.seed, tc.err
+				}
+				children.Add(1)
+				if name != "catalog:list" {
+					return "", errors.New("unexpected method")
+				}
+				if !assert.Equal(t, map[string]any{"scope": map[string]any{"ids": []any{float64(7)}}}, args) {
+					return "", errors.New("unexpected child input")
+				}
+				return `{"data":[{"label":"one","extra":1},{"label":"two"}]}`, nil
+			})})
+			result, err := service.FetchPublished(ctx, ds, map[string]any{"requested": 7, "scope.ids.0": 42, "item.id": 42}, nil)
+			require.EqualValues(t, 1, seeds.Load())
+			require.EqualValues(t, tc.children, children.Load())
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Nil(t, result)
+				return
+			}
+			if tc.name == "missing identity" {
+				require.ErrorContains(t, err, "seed binding")
+				require.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, result.Rows, tc.rows)
+			if tc.rows > 0 {
+				require.Equal(t, []map[string]any{{"owner": float64(7), "label": "one"}, {"owner": float64(7), "label": "two"}}, result.Rows)
+			}
+		})
+	}
+}
+
+func TestFetchPublishedKeyedFanoutIsolatedByDescriptor(t *testing.T) {
+	service := New(Options{Executor: deliveryExecutor(func(ctx context.Context, name string, _ map[string]any) (string, error) {
+		if name == "directory:visible" {
+			return `{"data":[{"id":"a"}]}`, nil
+		}
+		if name != "catalog:"+requestctx.WindowParametersFromContext(ctx)["revision"].(string) {
+			return "", errors.New("wrong descriptor")
+		}
+		return `{"index":{"a":{"name":"` + name + `"}}}`, nil
+	})})
+	for _, version := range []string{"first", "second"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			source := &dsproto.DataSource{ID: "same", Backend: &dsproto.Backend{Kind: dsproto.BackendMCPFanout, Fanout: &dsproto.MCPFanout{
+				Seed: dsproto.MCPCall{Service: "directory", Method: "visible"}, ItemsSelector: "data",
+				Call:      dsproto.MCPCall{Service: "catalog", Method: version},
+				ResultMap: "index", ResultKey: "item.id", FieldMap: map[string]string{"title": "result.name"},
+			}}}
+			result, err := service.FetchPublished(context.Background(), source, nil, map[string]any{"revision": version})
+			require.NoError(t, err)
+			require.Equal(t, []map[string]any{{"title": "catalog:" + version}}, result.Rows)
+		})
 	}
 }
