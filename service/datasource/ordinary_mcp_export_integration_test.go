@@ -164,8 +164,15 @@ func TestOrdinaryMCPUnifiedExportIncludesEveryPageAndRejectsPartialPersistence(t
 				t.Fatal("pinned export did not persist the authenticated worker identity")
 			}
 			if scenario == "cursor" || scenario == "unpaged" {
-				if !strings.Contains(string(job.ReportFill), "beta") || !strings.Contains(string(job.ReportPrint), "beta") {
-					t.Fatalf("complete semantic data missing from fill/print: fill=%s print=%s", job.ReportFill, job.ReportPrint)
+				if !strings.Contains(string(job.ReportFill), "beta") {
+					t.Fatal("complete semantic data missing from the table fill")
+				}
+				if format == reporting.ExportFormatCSV {
+					if len(job.ReportPrint) != 0 {
+						t.Fatal("CSV should use the table fill without a print layout")
+					}
+				} else if !strings.Contains(string(job.ReportPrint), "beta") {
+					t.Fatal("complete semantic data missing from the print layout")
 				}
 			}
 			// A caller-visible pin and a server-produced fill are insufficient to
