@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// HTTPArguments retains opaque lifecycle members alongside the ordinary tool
+// HTTPArguments retains opaque lifecycle and export members alongside the ordinary tool
 // arguments used for authorization, dispatch policy, and reference resolution.
 type HTTPArguments struct {
 	Values map[string]any
@@ -41,13 +41,16 @@ func (a *HTTPArguments) UnmarshalJSON(data []byte) error {
 		}
 		key := token.(string)
 		var value any
-		if strings.EqualFold(key, "definition") || strings.EqualFold(key, "sourceManifest") {
+		// A print identifies its fill by producer key order. Preserve both
+		// forms of the export request through the final MCP dispatch.
+		if strings.EqualFold(key, "definition") || strings.EqualFold(key, "sourceManifest") ||
+			strings.EqualFold(key, "reportFill") || strings.EqualFold(key, "reportExportRequest") {
 			if a.opaque == nil {
 				a.opaque = make(map[string]json.RawMessage, 2)
 			}
 			for previous := range a.opaque {
 				if strings.EqualFold(previous, key) {
-					return errors.New("ambiguous tool definition or source manifest")
+					return errors.New("ambiguous opaque tool argument")
 				}
 			}
 			var raw json.RawMessage

@@ -3,9 +3,15 @@ package sdk
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	registry "github.com/viant/agently-core/internal/tool/registry"
+	"github.com/viant/agently-core/protocol/mcp/manager"
+	"github.com/viant/agently-core/service/auth"
 	reportingsvc "github.com/viant/agently-core/service/reporting"
 	"github.com/viant/agently-core/service/reporting/catalog"
 )
@@ -59,4 +65,31 @@ func TestReportingClientSavedReportLifecycle(t *testing.T) {
 	require.Equal(t, "job-1", executor.args["jobId"])
 	require.Equal(t, reportingsvc.JobStatusSucceeded, status.Status)
 	require.Equal(t, "artifact-1", status.ArtifactID)
+}
+
+func TestExportHTTPPreservesFillOrderThroughQueue(t *testing.T) {
+	// The browser's matching print references the fill in producer key order.
+	const fill = `{"version":1,"kind":"reportFill","specVersion":1,"specHash":"sample",` +
+		`"source":{"kind":"dashboard.reportBuilder","containerId":"example","stateKey":"example","dataSourceRef":"example"},` +
+		`"parameters":{"viewMode":"table","groupBy":"","pageSize":25,"orderField":"","orderDir":"asc"},` +
+		`"refinements":[],"calculatedFields":[],"datasets":[],"blocks":[],"diagnostics":[]}`
+	const body = `{"reportExportRequest":{"version":1,"kind":"reportExportRequest","target":{"format":"xlsx"},` +
+		`"source":{"from":"draft","artifactRef":"report://draft/example"},"reportFill":` + fill + `}}`
+	ctx := auth.InjectUser(t.Context(), "test-user")
+	mgr, err := manager.New(nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { mgr.CloseConversation("") })
+	reg, err := registry.NewWithManager(mgr)
+	require.NoError(t, err)
+	store := reportingsvc.NewMemoryStore()
+	require.NoError(t, reg.AddInternalService(reportingsvc.New(reportingsvc.Options{Store: store})))
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/tools/reporting:submit_export/execute", strings.NewReader(body))
+	req.SetPathValue("name", "reporting:submit_export")
+	response := httptest.NewRecorder()
+	handleExecuteTool(registryToolHTTPClient{registry: reg})(response, req)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	jobs, err := store.ListJobs(ctx)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, fill, string(jobs[0].ReportFill))
 }

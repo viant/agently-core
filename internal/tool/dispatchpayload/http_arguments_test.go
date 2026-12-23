@@ -45,10 +45,41 @@ func TestHTTPArgumentsRespectFinalDispatchAndToolScope(t *testing.T) {
 }
 
 func TestHTTPArgumentsRejectAmbiguousOpaqueMembers(t *testing.T) {
-	for _, body := range []string{`{"definition":{},"Definition":{}}`, `{"sourceManifest":{},"sourceManifest":null}`} {
+	for _, body := range []string{
+		`{"definition":{},"Definition":{}}`, `{"sourceManifest":{},"sourceManifest":null}`,
+		`{"reportFill":{},"ReportFill":{}}`, `{"reportExportRequest":{},"reportExportRequest":null}`,
+	} {
 		var args HTTPArguments
 		if err := json.Unmarshal([]byte(body), &args); err == nil {
 			t.Fatal("accepted ambiguous input")
+		}
+	}
+}
+
+func TestHTTPArgumentsPreserveExportFillOrder(t *testing.T) {
+	const fill = `{"version":1,"blocks":[],"amount":9007199254740993}`
+	for _, field := range []struct{ key, value string }{
+		{"reportFill", fill},
+		{"reportExportRequest", `{"reportFill":` + fill + `,"reportPrint":{}}`},
+	} {
+		var input HTTPArguments
+		if err := json.Unmarshal([]byte(`{"`+field.key+`":`+field.value+`}`), &input); err != nil {
+			t.Fatal(err)
+		}
+		const name = "reporting:submit_export"
+		_, source := ClaimHTTPArguments(input.Context(context.Background(), name), name, input.Values)
+		current := input.Values[field.key].(map[string]any)
+		values := current
+		if field.key == "reportExportRequest" {
+			values = current["reportFill"].(map[string]any)
+		}
+		raw, ok := source.Wire(input.Values)[field.key].(json.RawMessage)
+		if !ok || string(raw) != field.value || values["amount"] != json.Number("9007199254740993") {
+			t.Fatalf("lost original order or precision in %s", field.key)
+		}
+		delete(values, "amount")
+		if _, restored := source.Wire(input.Values)[field.key].(json.RawMessage); restored {
+			t.Fatalf("restored an edited %s", field.key)
 		}
 	}
 }
