@@ -16,7 +16,7 @@ import (
 
 // Bump when host-side projection of a published window changes. The producer
 // hash identifies immutable source bytes; this tag identifies HTTP bytes.
-const publishedWindowRepresentationVersion = "cohort-v3"
+const publishedWindowRepresentationVersion = "cohort-v4"
 
 // tryPublishedWindow handles only operator-registered providers and namespace
 // claims. Unknown namespaces continue through the existing route. A denied or
@@ -211,7 +211,12 @@ func markPublishedDatasourceServices(variant *forgetypes.WindowResourceVariant) 
 			entry = descriptor.DataSource
 		}
 		if descriptor.Backend != nil {
-			if descriptor.Backend.Kind == dsproto.BackendInline {
+			// Empty inline sources and local drafts do not need a reader.
+			// Populated catalogs load from the bound descriptor through the
+			// same authorized route as other published readers.
+			if descriptor.Backend.Kind == dsproto.BackendInline && (len(descriptor.Backend.Rows) == 0 ||
+				(entry.AutoFetch != nil && !*entry.AutoFetch) ||
+				(descriptor.AutoFetch != nil && !*descriptor.AutoFetch)) {
 				entry.Service = nil
 				noFetch := false
 				entry.AutoFetch = &noFetch

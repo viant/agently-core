@@ -192,6 +192,34 @@ func TestPublishedDatasourceActualSDKRouteUsesServiceMCPExecutor(t *testing.T) {
 		t.Fatalf("actual route: status=%d calls=%d opens=%d body=%s", w.Code, tool.calls, *opens, w.Body.String())
 	}
 }
+
+func TestPublishedDatasourceInlineCatalogUsesBoundRows(t *testing.T) {
+	tool := &publishedTool{}
+	service := dssvc.New(dssvc.Options{Executor: tool, ReadContext: func(context.Context) (context.Context, error) { t.Fatal("legacy metadata read"); return nil, nil }})
+	backend := &backendClient{datasourceSvc: service}
+	descriptor := &dsproto.DataSource{ID: "connectors", DataSource: types.DataSource{Selectors: &types.Selectors{}}, Backend: &dsproto.Backend{Kind: dsproto.BackendInline, Rows: []map[string]interface{}{{"label": "Choice"}}}}
+	registry, opens, revoked := cohortRegistryForDescriptor(t, backend.FetchPublishedDatasource, descriptor)
+	fetch := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/api/datasources/connectors/fetch?cohort=1&windowId=window-1", strings.NewReader(`{}`))
+		r.SetPathValue("id", "connectors")
+		r.Header.Set("Mcp-Session-Id", "session-1")
+		r = r.WithContext(context.WithValue(r.Context(), cohortOwnerKey{}, "alice"))
+		w := httptest.NewRecorder()
+		handleFetchDatasourceWithBindings(backend, registry)(w, r)
+		return w
+	}
+	for i := 1; i <= 2; i++ {
+		w := fetch()
+		if w.Code != http.StatusOK || tool.calls != 0 || *opens != 2*i || !strings.Contains(w.Body.String(), "Choice") {
+			t.Fatalf("read %d: status=%d calls=%d opens=%d body=%s", i, w.Code, tool.calls, *opens, w.Body.String())
+		}
+	}
+	*revoked = true
+	if w := fetch(); w.Code == http.StatusOK || strings.Contains(w.Body.String(), "Choice") || tool.calls != 0 {
+		t.Fatal("revoked binding disclosed inline rows")
+	}
+}
+
 func TestPublishedMarkerWithoutSDKBindingFailsClosed(t *testing.T) {
 	legacy := &dsStubBackend{}
 	r := httptest.NewRequest(http.MethodPost, "/v1/api/datasources/connectors/fetch?cohort=1&windowId=window-1", strings.NewReader(`{}`))

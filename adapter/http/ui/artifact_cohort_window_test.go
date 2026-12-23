@@ -84,6 +84,9 @@ func TestPublishedWindowLowersClosedDatasourceDescriptorsForBrowser(t *testing.T
 	remote := json.RawMessage(`{"id":"connectors","selectors":{"data":"rows"},"backend":{"kind":"mcp_tool","service":"catalog-owner","method":"catalog.rows.list"}}`)
 	local := json.RawMessage(`{"id":"connector_filter","autoFetch":true,"backend":{"kind":"inline","rows":[]}}`)
 	fixture := &publishedWindowFixture{variant: &forgetypes.WindowResourceVariant{Window: &forgetypes.Window{WindowKey: "connectors", View: forgetypes.View{Content: &forgetypes.Container{ID: "published"}}, DataSource: map[string]forgetypes.DataSource{"connectors": {}}}, DataSources: map[string]json.RawMessage{"connectors": remote, "connector_filter": local}}}
+	// A published collection may be read on demand even though its rows are static.
+	fixture.variant.DataSources["options"] = json.RawMessage(`{"id":"options","backend":{"kind":"inline","rows":[{"label":"Choice"}]}}`)
+	fixture.variant.DataSources["draft"] = json.RawMessage(`{"id":"draft","autoFetch":false,"backend":{"kind":"inline","rows":[{"id":"new"}]}}`)
 	handler := NewEmbeddedHandlerWithAuthorization(t.TempDir(), nil, nil, nil, WithArtifactCohortWindowSource("studio", fixture, nil))
 	query := url.Values{"providerIdentity": {"studio"}, "namespace": {"studio"}, "resourceRef": {`{"uri":"window://studio/connectors"}`}}
 	response := httptest.NewRecorder()
@@ -100,6 +103,14 @@ func TestPublishedWindowLowersClosedDatasourceDescriptorsForBrowser(t *testing.T
 	service := body.Data.DataSource["connectors"].Service
 	if service == nil || service.Endpoint != "agentlyAPI" || service.URI != "/v1/api/datasources/connectors/fetch?cohort=1" || service.Method != "POST" {
 		t.Fatalf("remote datasource route: %+v", service)
+	}
+	catalog := body.Data.DataSource["options"]
+	if catalog.Service == nil || catalog.Service.Endpoint != "agentlyAPI" || catalog.Service.URI != "/v1/api/datasources/options/fetch?cohort=1" || catalog.Service.Method != "POST" {
+		t.Fatalf("missing bound inline collection route: %+v", catalog)
+	}
+	draft := body.Data.DataSource["draft"]
+	if draft.Service != nil || draft.AutoFetch == nil || *draft.AutoFetch {
+		t.Fatalf("local draft unexpectedly fetched: %+v", draft)
 	}
 	inline := body.Data.DataSource["connector_filter"]
 	if inline.Service != nil || inline.AutoFetch == nil || *inline.AutoFetch {
@@ -136,7 +147,7 @@ func TestPublishedWindowGetUsesOnlyAdmittedLocalVariantAndRechecks304(t *testing
 	if first.Header().Get("X-Artifact-Version") != "9007199254740993" {
 		t.Fatal("published response lost the exact artifact version")
 	}
-	if first.Code != http.StatusOK || first.Header().Get("ETag") != `"abcdef.cohort-v3"` || first.Header().Get("X-Artifact-Hash") != "abcdef" || first.Header().Get("Cache-Control") != "private, no-cache" || legacy.calls != 0 || published.calls != 1 || published.uri != expected.URI || bound != 1 {
+	if first.Code != http.StatusOK || first.Header().Get("ETag") != `"abcdef.cohort-v4"` || first.Header().Get("X-Artifact-Hash") != "abcdef" || first.Header().Get("Cache-Control") != "private, no-cache" || legacy.calls != 0 || published.calls != 1 || published.uri != expected.URI || bound != 1 {
 		t.Fatalf("published GET: %d %q calls=%d/%d bound=%d body=%s", first.Code, first.Header().Get("ETag"), legacy.calls, published.calls, bound, first.Body.String())
 	}
 	var body struct {
@@ -149,11 +160,11 @@ func TestPublishedWindowGetUsesOnlyAdmittedLocalVariantAndRechecks304(t *testing
 	if got := body.Data.DataSource["rows"].Service.URI; got != "/v1/api/datasources/rows/fetch?cohort=1" {
 		t.Fatalf("missing published datasource routing marker: %s", got)
 	}
-	oldRepresentation := request(`"abcdef"`)
+	oldRepresentation := request(`"abcdef.cohort-v3"`)
 	if oldRepresentation.Code != http.StatusOK {
 		t.Fatalf("old representation incorrectly reused: %d", oldRepresentation.Code)
 	}
-	second := request(`"abcdef.cohort-v3"`)
+	second := request(`"abcdef.cohort-v4"`)
 	if second.Header().Get("X-Artifact-Version") != first.Header().Get("X-Artifact-Version") {
 		t.Fatal("conditional response lost the selected artifact version")
 	}
