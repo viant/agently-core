@@ -16,7 +16,7 @@ import (
 
 // Bump when host-side projection of a published window changes. The producer
 // hash identifies immutable source bytes; this tag identifies HTTP bytes.
-const publishedWindowRepresentationVersion = "cohort-v4"
+const publishedWindowRepresentationVersion = "cohort-v5"
 
 // tryPublishedWindow handles only operator-registered providers and namespace
 // claims. Unknown namespaces continue through the existing route. A denied or
@@ -220,7 +220,15 @@ func markPublishedDatasourceServices(variant *forgetypes.WindowResourceVariant) 
 				entry.Service = nil
 				noFetch := false
 				entry.AutoFetch = &noFetch
-			} else if descriptor.Backend.Kind != "" {
+			} else if descriptor.Backend.Kind != "" && entry.DataSourceRef == "" {
+				// Fetch already applied the bound descriptor's producer selectors.
+				// Only the browser copy reads the normalized fetch envelope.
+				selectors := forgetypes.Selectors{}
+				if entry.Selectors != nil {
+					selectors = *entry.Selectors
+				}
+				selectors.Data, selectors.DataInfo, selectors.Metrics = "rows", "dataInfo", "metrics"
+				entry.Selectors = &selectors
 				entry.Service = &forgetypes.Service{Endpoint: "agentlyAPI", URI: "/v1/api/datasources/" + url.PathEscape(id) + "/fetch?cohort=1", Method: "POST"}
 			}
 		}

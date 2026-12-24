@@ -17,12 +17,18 @@ import (
 )
 
 type cohortOwnerKey struct{}
-type publishedTool struct{ calls int }
+type publishedTool struct {
+	calls int
+	reply string
+}
 
 func (p *publishedTool) Execute(_ context.Context, name string, _ map[string]interface{}) (string, error) {
 	p.calls++
 	if name != "studio:sdk.connectors.list" {
 		return "", context.Canceled
+	}
+	if p.reply != "" {
+		return p.reply, nil
 	}
 	return `{"items":[{"name":"real-mcp-tool-row"}]}`, nil
 }
@@ -190,6 +196,41 @@ func TestPublishedDatasourceActualSDKRouteUsesServiceMCPExecutor(t *testing.T) {
 	handleFetchDatasourceWithBindings(backend, registry)(w, r)
 	if w.Code != http.StatusOK || tool.calls != 1 || *opens != 2 || !strings.Contains(w.Body.String(), "real-mcp-tool-row") {
 		t.Fatalf("actual route: status=%d calls=%d opens=%d body=%s", w.Code, tool.calls, *opens, w.Body.String())
+	}
+}
+
+func TestPublishedFetchProjectsProducerFieldsOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		selectors   *types.Selectors
+		reply, want string
+	}{
+		{"nested rows and metadata", &types.Selectors{Data: "payload.items", DataInfo: "page", Metrics: "stats"},
+			`{"payload":{"items":[{"id":1}]},"page":{"rowCount":1},"stats":{"total":3}}`,
+			`{"rows":[{"id":1}],"dataInfo":{"rowCount":1},"metrics":{"total":3}}`},
+		{"empty nested list", &types.Selectors{Data: "payload.items"},
+			`{"payload":{"items":[]}}`, `{"rows":[]}`},
+		{"object receipt stays intact", nil,
+			`{"status":"partial","data":[{"sourceId":1,"id":2,"links":[{"result":"ok"}]}],"violations":[{"code":"conflict"}]}`,
+			`{"rows":[{"status":"partial","data":[{"sourceId":1,"id":2,"links":[{"result":"ok"}]}],"violations":[{"code":"conflict"}]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &publishedTool{reply: tc.reply}
+			backend := &backendClient{datasourceSvc: dssvc.New(dssvc.Options{Executor: tool})}
+			source := &dsproto.DataSource{ID: "connectors", DataSource: types.DataSource{Selectors: tc.selectors},
+				Backend: &dsproto.Backend{Kind: dsproto.BackendMCPTool, Service: "studio", Method: "sdk.connectors.list"}}
+			registry, opens, _ := cohortRegistryForDescriptor(t, backend.FetchPublishedDatasource, source)
+			request := httptest.NewRequest(http.MethodPost, "/v1/api/datasources/connectors/fetch?cohort=1&windowId=window-1", strings.NewReader(`{}`))
+			request.SetPathValue("id", "connectors")
+			request.Header.Set("Mcp-Session-Id", "session-1")
+			request = request.WithContext(context.WithValue(request.Context(), cohortOwnerKey{}, "alice"))
+			w := httptest.NewRecorder()
+			handleFetchDatasourceWithBindings(backend, registry)(w, request)
+			require.Equal(t, http.StatusOK, w.Code)
+			require.JSONEq(t, tc.want, w.Body.String())
+			require.Equal(t, 1, tool.calls)
+			require.Equal(t, 2, *opens)
+		})
 	}
 }
 

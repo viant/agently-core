@@ -81,10 +81,16 @@ func TestAmbiguousPublishedNamespaceClaimDeniesWithoutLegacyLookup(t *testing.T)
 }
 
 func TestPublishedWindowLowersClosedDatasourceDescriptorsForBrowser(t *testing.T) {
-	remote := json.RawMessage(`{"id":"connectors","selectors":{"data":"rows"},"backend":{"kind":"mcp_tool","service":"catalog-owner","method":"catalog.rows.list"}}`)
+	remote := json.RawMessage(`{"id":"connectors","selectors":{"data":"payload.items","dataInfo":"page","metrics":"stats"},"backend":{"kind":"mcp_tool","service":"catalog-owner","method":"catalog.rows.list"}}`)
+	original := string(remote)
 	local := json.RawMessage(`{"id":"connector_filter","autoFetch":true,"backend":{"kind":"inline","rows":[]}}`)
 	fixture := &publishedWindowFixture{variant: &forgetypes.WindowResourceVariant{Window: &forgetypes.Window{WindowKey: "connectors", View: forgetypes.View{Content: &forgetypes.Container{ID: "published"}}, DataSource: map[string]forgetypes.DataSource{"connectors": {}}}, DataSources: map[string]json.RawMessage{"connectors": remote, "connector_filter": local}}}
 	// A published collection may be read on demand even though its rows are static.
+	producer := &forgetypes.Selectors{Data: "payload.items", DataInfo: "page", Metrics: "stats"}
+	fixture.variant.Window.DataSource["connectors"] = forgetypes.DataSource{Selectors: producer}
+	fixture.variant.Window.DataSource["local_view"] = forgetypes.DataSource{DataSourceRef: "connectors", Selectors: &forgetypes.Selectors{Data: "nested"}}
+	fixture.variant.DataSources["local_view"] = json.RawMessage(`{"id":"local_view","dataSourceRef":"connectors","selectors":{"data":"nested"}}`)
+	fixture.variant.DataSources["alternate"] = json.RawMessage(`{"id":"alternate","selectors":{"data":"items","dataFallbacks":["records"]},"backend":{"kind":"mcp_tool","service":"catalog-owner","method":"catalog.rows.list"}}`)
 	fixture.variant.DataSources["options"] = json.RawMessage(`{"id":"options","backend":{"kind":"inline","rows":[{"label":"Choice"}]}}`)
 	fixture.variant.DataSources["draft"] = json.RawMessage(`{"id":"draft","autoFetch":false,"backend":{"kind":"inline","rows":[{"id":"new"}]}}`)
 	handler := NewEmbeddedHandlerWithAuthorization(t.TempDir(), nil, nil, nil, WithArtifactCohortWindowSource("studio", fixture, nil))
@@ -105,6 +111,21 @@ func TestPublishedWindowLowersClosedDatasourceDescriptorsForBrowser(t *testing.T
 		t.Fatalf("remote datasource route: %+v", service)
 	}
 	catalog := body.Data.DataSource["options"]
+	for _, id := range []string{"connectors", "options"} {
+		selectors := body.Data.DataSource[id].Selectors
+		if selectors == nil || selectors.Data != "rows" || selectors.DataInfo != "dataInfo" || selectors.Metrics != "metrics" || len(selectors.DataFallbacks) != 0 {
+			t.Fatalf("%s: expected selectors for the published fetch response, got %+v", id, selectors)
+		}
+	}
+	if alt := body.Data.DataSource["alternate"].Selectors; alt == nil || alt.Data != "rows" || len(alt.DataFallbacks) != 1 || alt.DataFallbacks[0] != "records" {
+		t.Fatalf("lost declared selector alternative: %+v", alt)
+	}
+	if producer.Data != "payload.items" || producer.DataInfo != "page" || string(fixture.variant.DataSources["connectors"]) != original {
+		t.Fatal("browser projection changed producer metadata")
+	}
+	if local := body.Data.DataSource["local_view"]; local.Service != nil || local.Selectors == nil || local.Selectors.Data != "nested" {
+		t.Fatalf("changed local projection: %+v", local)
+	}
 	if catalog.Service == nil || catalog.Service.Endpoint != "agentlyAPI" || catalog.Service.URI != "/v1/api/datasources/options/fetch?cohort=1" || catalog.Service.Method != "POST" {
 		t.Fatalf("missing bound inline collection route: %+v", catalog)
 	}
@@ -147,7 +168,7 @@ func TestPublishedWindowGetUsesOnlyAdmittedLocalVariantAndRechecks304(t *testing
 	if first.Header().Get("X-Artifact-Version") != "9007199254740993" {
 		t.Fatal("published response lost the exact artifact version")
 	}
-	if first.Code != http.StatusOK || first.Header().Get("ETag") != `"abcdef.cohort-v4"` || first.Header().Get("X-Artifact-Hash") != "abcdef" || first.Header().Get("Cache-Control") != "private, no-cache" || legacy.calls != 0 || published.calls != 1 || published.uri != expected.URI || bound != 1 {
+	if first.Code != http.StatusOK || first.Header().Get("ETag") != `"abcdef.cohort-v5"` || first.Header().Get("X-Artifact-Hash") != "abcdef" || first.Header().Get("Cache-Control") != "private, no-cache" || legacy.calls != 0 || published.calls != 1 || published.uri != expected.URI || bound != 1 {
 		t.Fatalf("published GET: %d %q calls=%d/%d bound=%d body=%s", first.Code, first.Header().Get("ETag"), legacy.calls, published.calls, bound, first.Body.String())
 	}
 	var body struct {
@@ -160,11 +181,11 @@ func TestPublishedWindowGetUsesOnlyAdmittedLocalVariantAndRechecks304(t *testing
 	if got := body.Data.DataSource["rows"].Service.URI; got != "/v1/api/datasources/rows/fetch?cohort=1" {
 		t.Fatalf("missing published datasource routing marker: %s", got)
 	}
-	oldRepresentation := request(`"abcdef.cohort-v3"`)
+	oldRepresentation := request(`"abcdef.cohort-v4"`)
 	if oldRepresentation.Code != http.StatusOK {
 		t.Fatalf("old representation incorrectly reused: %d", oldRepresentation.Code)
 	}
-	second := request(`"abcdef.cohort-v4"`)
+	second := request(`"abcdef.cohort-v5"`)
 	if second.Header().Get("X-Artifact-Version") != first.Header().Get("X-Artifact-Version") {
 		t.Fatal("conditional response lost the selected artifact version")
 	}
