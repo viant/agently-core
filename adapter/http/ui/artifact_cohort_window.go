@@ -2,11 +2,13 @@ package ui
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/viant/agently-core/internal/httpjson"
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	identity "github.com/viant/agently-core/protocol/resource"
 	runtimerequestctx "github.com/viant/agently-core/runtime/requestctx"
@@ -16,7 +18,12 @@ import (
 
 // Bump when host-side projection of a published window changes. The producer
 // hash identifies immutable source bytes; this tag identifies HTTP bytes.
-const publishedWindowRepresentationVersion = "cohort-v5"
+// Keep separate strong validators in the numeric format understood by Forge.
+// A gzip-capable request can revalidate before serializing the window.
+const (
+	publishedWindowRepresentationVersion = "cohort-v5"
+	publishedWindowGzipVersion           = "cohort-v6"
+)
 
 // tryPublishedWindow handles only operator-registered providers and namespace
 // claims. Unknown namespaces continue through the existing route. A denied or
@@ -144,14 +151,19 @@ func tryPublishedWindow(w http.ResponseWriter, r *http.Request, settings handler
 		writeWindowError(w, err)
 		return true
 	}
-	representationETag := `"` + hash + "." + publishedWindowRepresentationVersion + `"`
+	w.Header().Set("Vary", "Authorization, Cookie")
+	gzipAccepted := httpjson.NegotiateGzip(w.Header(), r.Header)
+	version := publishedWindowRepresentationVersion
+	if gzipAccepted {
+		version = publishedWindowGzipVersion
+	}
+	representationETag := `"` + hash + "." + version + `"`
 	w.Header().Set("ETag", representationETag)
 	w.Header().Set("X-Artifact-Hash", hash)
 	if variant.PublishedVersion != 0 {
 		w.Header().Set("X-Artifact-Version", strconv.FormatUint(variant.PublishedVersion, 10))
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
-	w.Header().Set("Vary", "Authorization, Cookie")
 	personalized := presented.AuthorizationSnapshot != nil
 	if personalized {
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -163,8 +175,22 @@ func tryPublishedWindow(w http.ResponseWriter, r *http.Request, settings handler
 	responseWindow := *presented
 	responseWindow.SelectionBinding = nil
 	responseWindow.LocalStateOwner = nil
+	payload, err := json.Marshal(permittedWindowResponse{Status: "ok", Data: forgetypes.ConsumerWindow(&responseWindow)})
+	if err == nil {
+		payload = append(payload, '\n')
+		if gzipAccepted && len(payload) > httpjson.GzipThreshold {
+			payload, err = httpjson.Gzip(w.Header(), payload)
+		}
+	}
+	if err != nil {
+		w.Header().Del("ETag")
+		w.Header().Set("Cache-Control", "private, no-store")
+		log.Printf("published window response encoding failed: %T", err)
+		http.Error(w, "Window response encoding failed", http.StatusInternalServerError)
+		return true
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(permittedWindowResponse{Status: "ok", Data: forgetypes.ConsumerWindow(&responseWindow)})
+	_, _ = w.Write(payload)
 	return true
 }
 

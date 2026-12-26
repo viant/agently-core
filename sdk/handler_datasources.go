@@ -13,6 +13,7 @@ import (
 	"time"
 
 	convdata "github.com/viant/agently-core/app/store/data"
+	"github.com/viant/agently-core/internal/httpjson"
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"github.com/viant/agently-core/protocol/primitive/observe"
 	identity "github.com/viant/agently-core/protocol/resource"
@@ -125,10 +126,9 @@ func handleFetchDatasourceWithBindings(client Backend, bindings *PublishedWindow
 			return
 		}
 		encode.End(observe.OK, observe.CacheUnknown)
-		w.Header().Add("Vary", "Accept-Encoding")
-		if len(payload) > datasourceGzipThreshold && w.Header().Get("Content-Encoding") == "" && acceptsDatasourceGzip(r.Header) {
+		if httpjson.NegotiateGzip(w.Header(), r.Header) && len(payload) > httpjson.GzipThreshold {
 			span := observe.Start(ctx, "datasource.response.gzip", observe.Labels{})
-			compressed, err := gzipDatasource(payload)
+			compressed, err := httpjson.Gzip(w.Header(), payload)
 			span.End(observe.OutcomeFor(err), observe.CacheUnknown)
 			if err != nil {
 				log.Printf("sdk datasource gzip failed: %v", err)
@@ -136,8 +136,6 @@ func handleFetchDatasourceWithBindings(client Backend, bindings *PublishedWindow
 				return
 			}
 			payload = compressed
-			w.Header().Set("Content-Encoding", "gzip")
-			w.Header().Del("Content-Length")
 		}
 		if perf {
 			setDatasourceTimingHeader(w, timings, started)
