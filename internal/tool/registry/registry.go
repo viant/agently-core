@@ -691,61 +691,82 @@ func (r *Registry) rawMatchDefinitionWithContextResult(ctx context.Context, patt
 	if i := strings.Index(pattern, "|"); i != -1 {
 		pattern = strings.TrimSpace(pattern[:i])
 	}
-	// Virtual first: support exact, wildcard, and service-only (no colon) patterns.
-	r.mu.RLock()
-	for id, def := range r.virtualDefs {
-		if tmatch.Match(pattern, id) {
-			copyDef := def
-			result = append(result, &copyDef)
-			seen[mcpname.Canonical(strings.TrimSpace(copyDef.Name))] = struct{}{}
+	// An explicit resource URI already identifies both the authorized source
+	// and the literal method. Never expand it as a prefix or scan other catalogs.
+	svc, literalMethod, explicit := splitExplicitMCPTool(pattern)
+	if explicit && strings.HasPrefix(pattern, "mcp://") && isExplicitPattern(pattern) {
+		full := qualifiedToolName(svc, literalMethod)
+		r.mu.RLock()
+		virtual, ok := r.virtualDefs[pattern]
+		if !ok {
+			virtual, ok = r.virtualDefs[full]
 		}
-	}
-	r.mu.RUnlock()
-	// Cached MCP definitions remain authoritative for tools we've already
-	// resolved. If the backing MCP server is temporarily unavailable, callers
-	// should still be able to match those concrete definitions without forcing
-	// another discovery round.
-	r.mu.RLock()
-	for alias, entry := range r.cache {
-		if entry == nil || !tmatch.Match(pattern, alias) {
-			continue
+		entry := r.cache[full]
+		r.mu.RUnlock()
+		if ok {
+			return []*llm.ToolDefinition{&virtual}, nil
 		}
-		key := mcpname.Canonical(strings.TrimSpace(entry.def.Name))
-		if key == "" {
-			key = mcpname.Canonical(strings.TrimSpace(alias))
+		if entry != nil && entry.def.Name == full && entry.mcpDef.Name == literalMethod && r.isPublicToolCatalog(ctx, svc) {
+			copyDef := entry.def
+			return []*llm.ToolDefinition{&copyDef}, nil
 		}
-		if _, ok := seen[key]; ok {
-			continue
+	} else {
+		literalMethod = ""
+		// Virtual first: support exact, wildcard, and service-only (no colon) patterns.
+		r.mu.RLock()
+		for id, def := range r.virtualDefs {
+			if tmatch.Match(pattern, id) {
+				copyDef := def
+				result = append(result, &copyDef)
+				seen[mcpname.Canonical(strings.TrimSpace(copyDef.Name))] = struct{}{}
+			}
 		}
-		defCopy := entry.def
-		result = append(result, &defCopy)
-		seen[key] = struct{}{}
-	}
-	r.mu.RUnlock()
-	if len(result) > 0 {
-		if isExplicitPattern(pattern) {
-			return result, nil
+		r.mu.RUnlock()
+		// Cached MCP definitions remain authoritative for tools we've already
+		// resolved. If the backing MCP server is temporarily unavailable, callers
+		// should still be able to match those concrete definitions without forcing
+		// another discovery round.
+		r.mu.RLock()
+		for alias, entry := range r.cache {
+			if entry == nil || !tmatch.Match(pattern, alias) {
+				continue
+			}
+			key := mcpname.Canonical(strings.TrimSpace(entry.def.Name))
+			if key == "" {
+				key = mcpname.Canonical(strings.TrimSpace(alias))
+			}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			defCopy := entry.def
+			result = append(result, &defCopy)
+			seen[key] = struct{}{}
 		}
-		if svc := serverFromPattern(pattern); svc != "" {
-			return result, nil
+		r.mu.RUnlock()
+		if len(result) > 0 {
+			if isExplicitPattern(pattern) {
+				return result, nil
+			}
+			if svc = serverFromPattern(pattern); svc != "" {
+				return result, nil
+			}
 		}
-	}
-	// When an explicit tool id already matches a virtual definition,
-	// or a cached MCP definition, do not probe MCP discovery for that
-	// service. This avoids spurious warnings for internal tools such as
-	// llm/agents:list where no MCP config file is expected, and preserves
-	// already-known remote tool definitions when a server is temporarily down.
-	// Exact model aliases are lossy. Reuse dispatch's catalog identity before
-	// falling back to service-prefix matching for authored wildcard patterns.
-	svc := serverFromPattern(pattern)
-	literalMethod := ""
-	if !strings.ContainsAny(pattern, "*?[]") {
-		resolvedServer, method, found, err := r.discoveredMCPIdentity(ctx, pattern)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			svc, literalMethod = resolvedServer, method
+		// When an explicit tool id already matches a virtual definition,
+		// or a cached MCP definition, do not probe MCP discovery for that
+		// service. This avoids spurious warnings for internal tools such as
+		// llm/agents:list where no MCP config file is expected, and preserves
+		// already-known remote tool definitions when a server is temporarily down.
+		// Exact model aliases are lossy. Reuse dispatch's catalog identity before
+		// falling back to service-prefix matching for authored wildcard patterns.
+		svc = serverFromPattern(pattern)
+		if !strings.ContainsAny(pattern, "*?[]") {
+			resolvedServer, method, found, err := r.discoveredMCPIdentity(ctx, pattern)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				svc, literalMethod = resolvedServer, method
+			}
 		}
 	}
 	if svc != "" {

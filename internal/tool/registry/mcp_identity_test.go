@@ -164,3 +164,33 @@ func TestCatalogAliasCandidatePreservesNativeNormalization(t *testing.T) {
 	require.True(t, catalogAliasMayMatchServer("server.name", "server_name-tool"))
 	require.True(t, catalogAliasMayMatchServer("server_name", "server_name-tool"))
 }
+
+func TestExplicitResourceMethodMatchesOnlyThatMethod(t *testing.T) {
+	const server = "mcp://example/records"
+	for _, visibility := range []string{config.ToolsListVisibilityPrivate, config.ToolsListVisibilityPublic} {
+		t.Run(visibility, func(t *testing.T) {
+			t.Setenv("AGENTLY_MCP_SERVERS", server)
+			tools := []schema.Tool{{Name: "lookup"}, {Name: "lookup_detail"}}
+			manager := &discoveryManagerStub{options: &config.MCPClient{ToolsListVisibility: visibility}, getFunc: func(_ string, name string) (client.Interface, error) {
+				if name != server {
+					return nil, fmt.Errorf("unexpected server %q", name)
+				}
+				return &discoveryListClient{tools: tools}, nil
+			}}
+			r := &Registry{mgr: manager, cache: map[string]*toolCacheEntry{}}
+			ctx := requestctx.WithConversationID(authctx.WithUserInfo(context.Background(), &authctx.UserInfo{Subject: "reviewer"}), "records")
+			if visibility == config.ToolsListVisibilityPublic {
+				r.mergeServerTools(server, tools)
+			}
+			for i := 0; i < 2; i++ {
+				defs, err := r.MatchDefinitionWithContextResult(ctx, server+":lookup")
+				require.NoError(t, err)
+				require.Len(t, defs, 1)
+				require.Equal(t, server+"/lookup", defs[0].Name)
+			}
+			all, err := r.MatchDefinitionWithContextResult(ctx, server+":lookup*")
+			require.NoError(t, err)
+			require.Len(t, all, 2)
+		})
+	}
+}
