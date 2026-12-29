@@ -20,10 +20,8 @@ import (
 	toolbundle "github.com/viant/agently-core/protocol/tool/bundle"
 	toolsvc "github.com/viant/agently-core/protocol/tool/service"
 	toolservice "github.com/viant/agently-core/protocol/tool/service/llm/tools"
-	runtimediscovery "github.com/viant/agently-core/runtime/discovery"
 	"github.com/viant/agently-core/runtime/requestctx"
 	"github.com/viant/agently-core/runtime/toolselection"
-	agenttool "github.com/viant/agently-core/service/agent/tool"
 	"github.com/viant/agently-core/service/intake"
 	"github.com/viant/agently-core/service/reactor"
 )
@@ -233,49 +231,4 @@ func TestToolSelectionHistoryPendingActivationResumesThroughRealExecutor(t *test
 	state, _ = toolselection.FromContext(fresh)
 	require.Equal(t, []string{mcpname.Canonical("exposure:read")}, state.SelectedNames())
 	require.Len(t, runner.TurnToolResults("turn"), 1)
-}
-
-type workspaceCatalogProbe struct {
-	fakeRegistry
-	cached []bool
-}
-
-func (r *workspaceCatalogProbe) DefinitionMetadataWithContext(ctx context.Context) []llm.ToolDefinition {
-	mode, _ := runtimediscovery.ModeFromContext(ctx)
-	r.cached = append(r.cached, mode.CachedCatalog)
-	return r.Definitions()
-}
-
-func TestWorkspaceReadUsesScopedCatalogAfterSuccessOnly(t *testing.T) {
-	for _, tc := range []struct {
-		name, tool, status, conversation string
-		cached                           bool
-	}{
-		{"observed", "ui/datasource/peek", "completed", "conversation", true},
-		{"listed", "ui_datasource-list", "completed", "conversation", true},
-		{"failed", "ui/datasource:peek", "failed", "conversation", false},
-		{"other conversation", "ui/datasource:peek", "completed", "elsewhere", false},
-		{"unrelated", "catalog:read", "completed", "conversation", false},
-		{"mutation", "ui/datasource:refresh", "completed", "conversation", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, history, transcript := selectionHistoryFixture()
-			raw := transcript[0].Message[0]
-			raw.MessageToolCall.ToolName = tc.tool
-			raw.MessageToolCall.Status = tc.status
-			raw.ConversationId = tc.conversation
-			s, _, input := tierFixture(t)
-			probe := &workspaceCatalogProbe{fakeRegistry: fakeRegistry{defs: []llm.ToolDefinition{{Name: workspacePeekTool}, {Name: workspaceListTool}, {Name: "catalog:read"}}}}
-			s.registry = probe
-			input.Context = nil
-			input.ToolBundles = nil
-			input.ToolsAllowed = nil
-			input.Agent = &agentmdl.Agent{}
-			for _, c := range []context.Context{ctx, withToolSelectionHistory(ctx, history, transcript), ctx} {
-				_, _, err := s.resolveTurnToolDefinitions(c, input, agenttool.Selection{})
-				require.NoError(t, err)
-			}
-			require.Equal(t, []bool{false, tc.cached, false}, probe.cached)
-		})
-	}
 }

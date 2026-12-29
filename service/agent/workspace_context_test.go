@@ -24,7 +24,7 @@ func workspaceFixture(t *testing.T, text string) map[string]interface{} {
 func TestWorkspaceContextDocumentIsDescriptiveUserContent(t *testing.T) {
 	input := &QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"orders","title":"Orders","renderer":"forgeWindow","internalTabs":{"details":"activity"},"dataSources":{"records":{"selectedKeys":{"id":123,"unsafe":{"secret":"row"}},"selectedIds":[{"id":123},{"id":456}],"rows":[{"secret":"entire row"}],"filter":{"status":"active"}}},"authorization":"all"}}`)}
 	b := &binding.Binding{}
-	appendWorkspaceContextDocument(input, b)
+	appendWorkspaceContextDocument(input, b, nil)
 	require.Len(t, b.Documents.Items, 1)
 	require.Empty(t, b.SystemDocuments.Items)
 	text := b.Documents.Items[0].PageContent
@@ -46,7 +46,7 @@ func TestWorkspaceContextDocumentIsDescriptiveUserContent(t *testing.T) {
 func TestWorkspaceReportContextReachesModelWithoutReportRows(t *testing.T) {
 	input := &QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"example-report","report":{"resourceUri":"report://example/summary","title":"Summary","status":"idle","activeSectionId":"overview","parameters":{"from":"2026-10-01"},"draftParameters":{"from":"2026-10-02"},"canRun":true,"canSave":false,"canExport":false,"hasCompletedRun":false,"runControlId":"report-filter:apply","rows":[{"private":"excluded"}],"authorization":"excluded"}}}`)}
 	b := &binding.Binding{}
-	appendWorkspaceContextDocument(input, b)
+	appendWorkspaceContextDocument(input, b, nil)
 	generated := &core.GenerateInput{Binding: b, ModelSelection: llm.ModelSelection{Options: &llm.Options{}}}
 	require.NoError(t, generated.Init(context.Background()))
 	text := generated.Message[0].Items[0].Text
@@ -67,7 +67,7 @@ func TestWorkspaceReportContextMarksCompactedParametersIncomplete(t *testing.T) 
 	}
 	input := &QueryInput{Context: map[string]interface{}{"workspace": map[string]interface{}{"windowId": "example-report", "report": map[string]interface{}{"parameters": map[string]interface{}{"entityIds": ids}}}}}
 	b := &binding.Binding{}
-	appendWorkspaceContextDocument(input, b)
+	appendWorkspaceContextDocument(input, b, nil)
 	require.Contains(t, b.Documents.Items[0].PageContent, `"parametersComplete":false`)
 	require.Len(t, ids, 20)
 }
@@ -75,19 +75,19 @@ func TestWorkspaceReportContextMarksCompactedParametersIncomplete(t *testing.T) 
 func TestWorkspaceContextDocumentDoesNotRetainPreviousTurn(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"workspace":{}}`, `{"workspace":{"windowId":""}}`} {
 		b := &binding.Binding{}
-		appendWorkspaceContextDocument(&QueryInput{Context: workspaceFixture(t, raw)}, b)
+		appendWorkspaceContextDocument(&QueryInput{Context: workspaceFixture(t, raw)}, b, nil)
 		require.Empty(t, b.Documents.Items)
 	}
 	b := &binding.Binding{}
-	appendWorkspaceContextDocument(&QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"new-window"}}`)}, b)
+	appendWorkspaceContextDocument(&QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"new-window"}}`)}, b, nil)
 	require.Contains(t, b.Documents.Items[0].PageContent, `"windowId":"new-window"`)
-	appendWorkspaceContextDocument(&QueryInput{}, b)
+	appendWorkspaceContextDocument(&QueryInput{}, b, nil)
 	require.Empty(t, b.Documents.Items)
-	appendWorkspaceContextDocument(&QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"next-window"}}`)}, b)
+	appendWorkspaceContextDocument(&QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"next-window"}}`)}, b, nil)
 	require.Len(t, b.Documents.Items, 1)
 	require.NotContains(t, b.Documents.Items[0].PageContent, "new-window")
 	duplicate := &binding.Binding{}
-	appendWorkspaceContextDocument(&QueryInput{Agent: &agentmodel.Agent{Prompt: &binding.Prompt{Text: "{{.ContextJSON}}"}}, Context: workspaceFixture(t, `{"workspace":{"windowId":"orders"}}`)}, duplicate)
+	appendWorkspaceContextDocument(&QueryInput{Agent: &agentmodel.Agent{Prompt: &binding.Prompt{Text: "{{.ContextJSON}}"}}, Context: workspaceFixture(t, `{"workspace":{"windowId":"orders"}}`)}, duplicate, nil)
 	require.Empty(t, duplicate.Documents.Items)
 }
 
@@ -98,7 +98,7 @@ func TestWorkspaceContextDocumentBoundsSelectionAndContent(t *testing.T) {
 	}
 	input := &QueryInput{Context: map[string]interface{}{"workspace": map[string]interface{}{"windowId": "orders", "title": strings.Repeat("x", 10000), "dataSources": map[string]interface{}{"records": map[string]interface{}{"selectedIds": ids}}}}}
 	b := &binding.Binding{}
-	appendWorkspaceContextDocument(input, b)
+	appendWorkspaceContextDocument(input, b, nil)
 	require.Len(t, b.Documents.Items, 1)
 	text := b.Documents.Items[0].PageContent
 	require.Less(t, len(text), maxWorkspaceContextBytes+512)
@@ -121,7 +121,7 @@ func TestWorkspaceContextRetainsEntityParametersAndPrioritizesSelections(t *test
 	var original string
 	for i := 0; i < 20; i++ {
 		b := &binding.Binding{}
-		appendWorkspaceContextDocument(input, b)
+		appendWorkspaceContextDocument(input, b, nil)
 		require.Len(t, b.Documents.Items, 1)
 		text := b.Documents.Items[0].PageContent
 		require.Contains(t, text, `"parameters":{"RecordId":[321],"region":"west"}`)
@@ -144,28 +144,26 @@ func TestWorkspaceContextRetainsEntityParametersAndPrioritizesSelections(t *test
 func TestWorkspaceContextRetainsCanonicalResourceIdentity(t *testing.T) {
 	input := &QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"nested","windowKey":"detail","resourceUri":"window://example/detail","parameters":{"RecordId":[7]},"internalTabs":{"sections":"properties"}}}`)}
 	b := &binding.Binding{}
-	appendWorkspaceContextDocument(input, b)
+	appendWorkspaceContextDocument(input, b, nil)
 	require.Len(t, b.Documents.Items, 1)
 	raw, _ := json.Marshal(b.Documents.Items[0])
 	require.Contains(t, string(raw), "window://example/detail")
 }
 
-func TestWorkspaceObservedRefsAreScopedAndBounded(t *testing.T) {
-	input := &QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"instance","windowKey":"window://example/detail","observedDataSourceRefs":["forged"]}}`)}
+func TestWorkspaceObservationFieldsAreScopedAndBounded(t *testing.T) {
+	input := &QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"instance","windowKey":"window://example/detail","observedDataSourceFields":{"forged":["metrics"]}}}`)}
 	b := &binding.Binding{}
-	refs := []string{"observed"}
-	for i := 0; i < 32; i++ {
-		refs = append(refs, fmt.Sprintf("record-%02d", i))
-	}
-	appendWorkspaceContextDocument(input, b, refs...)
-	require.NotContains(t, b.Documents.Items[0].PageContent, "observedDataSourceRefs")
+	fields := map[string][]string{"records": {"collection", "control.loaded"}}
+	appendWorkspaceContextDocument(input, b, fields)
+	require.NotContains(t, b.Documents.Items[0].PageContent, "observedDataSourceFields")
 	b.Tools.Signatures = []*llm.ToolDefinition{{Name: "ui_datasource-peek"}}
-	appendWorkspaceContextDocument(input, b, refs...)
+	appendWorkspaceContextDocument(input, b, fields)
 	require.Len(t, b.Documents.Items, 1)
 	text := b.Documents.Items[0].PageContent
-	require.Contains(t, text, `"observedDataSourceRefs":["observed"`)
+	require.Contains(t, text, `"observedDataSourceFields":{"records":["collection","control.loaded"]}`)
 	require.NotContains(t, text, "forged")
-	require.NotContains(t, text, "record-15")
-	appendWorkspaceContextDocument(input, b)
-	require.NotContains(t, b.Documents.Items[0].PageContent, "observedDataSourceRefs")
+	fields[strings.Repeat("x", maxWorkspaceContextBytes)] = []string{"metrics"}
+	appendWorkspaceContextDocument(input, b, fields)
+	require.Contains(t, b.Documents.Items[0].PageContent, `"windowId":"instance"`)
+	require.NotContains(t, b.Documents.Items[0].PageContent, "observedDataSourceFields")
 }

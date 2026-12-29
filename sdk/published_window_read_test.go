@@ -100,7 +100,7 @@ func TestPublishedWindowSnapshotReadThroughBridge(t *testing.T) {
 	}
 	target := &types.WindowTarget{Platform: "web"}
 	variant := &types.WindowResourceVariant{Window: &types.Window{ResourceTarget: target}, DataSources: map[string]json.RawMessage{"items": json.RawMessage(`{"id":"items"}`)}}
-	for _, name := range []string{"a_empty", "b_table", "c_failed", "zero"} {
+	for _, name := range []string{"a_empty", "b_table", "c_failed", "empty_success", "zero"} {
 		variant.DataSources[name] = json.RawMessage(`{}`)
 	}
 	hash := "first"
@@ -123,25 +123,26 @@ func TestPublishedWindowSnapshotReadThroughBridge(t *testing.T) {
 	}
 	bind()
 	snap := map[string]any{"conversationId": "thread", "windows": []any{map[string]any{"conversationId": "thread", "windowId": windowID, "windowKey": key, "presentation": "hosted", "dataSources": map[string]any{
-		"a_empty":    map[string]any{"metrics": map[string]any{}, "collection": []any{}, "selection": map[string]any{"rowIndex": -1, "selected": []any{}}},
-		"c_failed":   map[string]any{"control": map[string]any{"error": map[string]any{"message": "unavailable"}}},
-		"b_table":    map[string]any{"collection": []any{map[string]any{"id": 1}}},
-		"zero":       map[string]any{"metrics": 0},
-		"items":      map[string]any{"metrics": map[string]any{"count": 3, "password": "sensitive"}},
-		"undeclared": map[string]any{"metrics": map[string]any{"total": 5}},
+		"empty_success": map[string]any{"control": map[string]any{"loaded": true}, "collection": []any{}},
+		"a_empty":       map[string]any{"metrics": map[string]any{}, "collection": []any{}, "selection": map[string]any{"rowIndex": -1, "selected": []any{}}},
+		"c_failed":      map[string]any{"control": map[string]any{"error": map[string]any{"message": "unavailable"}}},
+		"b_table":       map[string]any{"collection": []any{map[string]any{"id": 1}}},
+		"zero":          map[string]any{"metrics": 0},
+		"items":         map[string]any{"metrics": map[string]any{"count": 3, "password": "sensitive"}},
+		"undeclared":    map[string]any{"metrics": map[string]any{"total": 5}},
 	}}}}
 	rpc("ui.snapshot", snap)
 	bind() // Unchanged metadata can return a 304 without a fresh snapshot.
 	var names uidata.ListOutput
 	require.NoError(t, list(ctx, &uidata.ListInput{WindowID: windowID}, &names))
-	require.Equal(t, []string{"a_empty", "b_table", "c_failed", "items", "zero"}, names.DataSourceRefs)
+	require.Equal(t, []string{"a_empty", "b_table", "c_failed", "empty_success", "items", "zero"}, names.DataSourceRefs)
 	windows := uireg.New(service)
 	for i := 0; i < 2; i++ {
-		refs, err := windows.PublishedDataSourceRefs(ctx, "thread", clientID, windowID, key)
+		refs, err := windows.PublishedDataSourceFields(ctx, "thread", clientID, windowID, key)
 		require.NoError(t, err)
-		require.Equal(t, []string{"items", "zero", "b_table", "c_failed"}, refs)
+		require.Equal(t, map[string][]string{"items": {"metrics"}, "zero": {"metrics"}, "b_table": {"collection"}, "c_failed": {"control.error"}, "empty_success": {"control.loaded"}}, refs)
 	}
-	_, err = windows.PublishedDataSourceRefs(requestctx.WithPreferredUIClientID(ctx, "another-client"), "thread", clientID, windowID, key)
+	_, err = windows.PublishedDataSourceFields(requestctx.WithPreferredUIClientID(ctx, "another-client"), "thread", clientID, windowID, key)
 	require.ErrorIs(t, err, identity.ErrResourceDenied)
 	input := &uidata.PeekInput{WindowID: windowID, DataSourceRef: "items"}
 	var out uidata.PeekOutput

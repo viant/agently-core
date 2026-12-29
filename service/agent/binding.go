@@ -309,7 +309,7 @@ func (s *Service) buildBinding(ctx context.Context, input *QueryInput) (*prepare
 		b.History.LastResponse = nil
 	}
 	b.Context = input.Context
-	appendWorkspaceContextDocument(input, b, bindingWorkspaceRefs(ctx)...)
+	appendWorkspaceContextDocument(input, b, bindingWorkspaceFields(ctx))
 
 	if session := clienttool.FromContext(ctx); session != nil {
 		managedBrowser := map[string]bool{}

@@ -18,13 +18,13 @@ import (
 type bindingToolPreparationKey struct{}
 
 type bindingToolPreparation struct {
-	owner         *Service
-	mu            sync.Mutex
-	active        bool
-	loaded        bool
-	scope         [32]byte
-	inventory     []*toolbundle.Bundle
-	workspaceRefs []string
+	owner           *Service
+	mu              sync.Mutex
+	active          bool
+	loaded          bool
+	scope           [32]byte
+	inventory       []*toolbundle.Bundle
+	workspaceFields map[string][]string
 }
 
 // Each binding owns one authored bundle inventory. Sibling resolution stages
@@ -40,7 +40,7 @@ func closeBindingToolPreparation(ctx context.Context) {
 		preparation.mu.Lock()
 		preparation.active = false
 		preparation.inventory = nil
-		preparation.workspaceRefs = nil
+		preparation.workspaceFields = nil
 		preparation.mu.Unlock()
 	}
 }

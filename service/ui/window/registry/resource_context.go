@@ -66,25 +66,40 @@ func (r *Registry) ReadDataSourceWindow(ctx context.Context, conversationID, cli
 	return id, win, nil
 }
 
-// PublishedDataSourceRefs is an optional binding hint. Never search client
-// history or another window when the requested publication is absent.
-func (r *Registry) PublishedDataSourceRefs(ctx context.Context, conversationID, clientID, windowID, key string) ([]string, error) {
+// PublishedDataSourceFields describes the native snapshot fields present on
+// admitted sources. No values, field contents or guessed relevance are exposed.
+func (r *Registry) PublishedDataSourceFields(ctx context.Context, conversationID, clientID, windowID, key string) (map[string][]string, error) {
 	win, _, err := r.readPublishedDataSourceWindow(ctx, conversationID, clientID, windowID, key, nil, nil, "")
-	if err != nil {
+	if err != nil || win == nil {
 		return nil, err
 	}
-	// The UI publishes a placeholder for every declared datasource. Prefer
-	// actual observations so empty placeholders cannot crowd them out.
-	var metrics, rows []string
-	for _, ref := range ListDataSourceRefs(win) {
-		ds := win.DataSources[ref]
+	fields := make(map[string][]string)
+	for ref, ds := range win.DataSources {
+		var names []string
+		if populatedObservation(ds.Collection) {
+			names = append(names, "collection")
+		}
+		if len(ds.Form) != 0 {
+			names = append(names, "form")
+		}
 		if populatedObservation(ds.Metrics) {
-			metrics = append(metrics, ref)
-		} else if populatedObservation(ds.Collection) || populatedObservation(ds.Control["error"]) || len(ds.Form) != 0 {
-			rows = append(rows, ref)
+			names = append(names, "metrics")
+		}
+		// Preserve a successful empty read, an error and stale data separately.
+		if ds.Control["loaded"] == true {
+			names = append(names, "control.loaded")
+		}
+		if populatedObservation(ds.Control["error"]) {
+			names = append(names, "control.error")
+		}
+		if ds.Control["stale"] == true {
+			names = append(names, "control.stale")
+		}
+		if len(names) > 0 {
+			fields[ref] = names
 		}
 	}
-	return append(metrics, rows...), nil
+	return fields, nil
 }
 
 func populatedObservation(value any) bool {

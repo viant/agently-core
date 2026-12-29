@@ -20,14 +20,7 @@ type automaticToolPolicyKey struct{}
 // resolve their schemas through the source; unrelated discovery cannot gate them.
 func (s *Service) resolveTurnToolDefinitions(ctx context.Context, input *QueryInput, control agenttool.Selection) ([]llm.ToolDefinition, []llm.ToolDefinition, error) {
 	selection := intakeSelection(input)
-	catalogCtx := ctx
-	// A completed observation in this turn already went through discovery.
-	// Reuse principal-scoped metadata for the advisory list only. Required
-	// and explicitly activated sources still resolve against the live source.
-	if history, _ := ctx.Value(toolSelectionHistoryKey{}).(*toolSelectionHistory); history != nil && history.workspaceRead {
-		catalogCtx = runtimediscovery.MergeMode(ctx, runtimediscovery.Mode{CachedCatalog: true})
-	}
-	candidates, err := s.discoverableToolDefinitions(catalogCtx, input)
+	candidates, err := s.discoverableToolDefinitions(ctx, input)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -77,7 +70,7 @@ func (s *Service) resolveTurnToolDefinitions(ctx context.Context, input *QueryIn
 		if err := s.prepareWorkspaceReads(ctx, input); err != nil {
 			return nil, nil, err
 		}
-		if len(bindingWorkspaceRefs(ctx)) > 0 {
+		if len(bindingWorkspaceFields(ctx)) > 0 {
 			selectedNames = append(selectedNames, workspacePeekTool, workspaceListTool)
 		}
 	}

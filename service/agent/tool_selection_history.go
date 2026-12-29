@@ -18,9 +18,8 @@ type completedToolSelection struct {
 	listedNames     []string
 }
 type toolSelectionHistory struct {
-	history       *binding.History
-	workspaceRead bool
-	completed     map[string]completedToolSelection // durable message ID -> exact successful operation
+	history   *binding.History
+	completed map[string]completedToolSelection // durable message ID -> exact successful operation
 }
 
 // The prompt history alone lacks completion status. Retain provenance from the
@@ -36,17 +35,13 @@ func withToolSelectionHistory(ctx context.Context, history *binding.History, tra
 			return
 		}
 		tool := mcpname.Canonical(call.ToolName)
+		if tool != mcpname.Canonical("llm/tools:activate") && tool != mcpname.Canonical("llm/tools:list") {
+			return
+		}
 		if call.ErrorMessage != nil && strings.TrimSpace(*call.ErrorMessage) != "" {
 			return
 		}
 		if call.ErrorCode != nil && strings.TrimSpace(*call.ErrorCode) != "" {
-			return
-		}
-		if tool == mcpname.Canonical(workspacePeekTool) || tool == mcpname.Canonical(workspaceListTool) {
-			snapshot.workspaceRead = true
-			return
-		}
-		if tool != mcpname.Canonical("llm/tools:activate") && tool != mcpname.Canonical("llm/tools:list") {
 			return
 		}
 		completed := completedToolSelection{operation: call.OpId, tool: tool}
