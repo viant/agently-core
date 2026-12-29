@@ -41,6 +41,21 @@ func (m *remoteSurfaceModel) Generate(ctx context.Context, req *llm.GenerateRequ
 	return &llm.GenerateResponse{Model: "mock", Choices: []llm.Choice{{Message: llm.Message{Role: llm.RoleAssistant, Content: "Complete."}, FinishReason: "stop"}}}, nil
 }
 
+// An ordinary remote catalog publishes metadata and resolves its listed
+// references. It does not claim ownership of a host-managed namespace.
+type remoteSurfaceCatalog struct {
+	skillControlCatalog
+	item    *skillproto.Skill
+	readErr error
+}
+
+func (c *remoteSurfaceCatalog) Read(_ context.Context, key string) (*skillproto.Skill, bool, error) {
+	if c.item.CatalogURI != key {
+		return nil, false, nil
+	}
+	return c.item, true, c.readErr
+}
+
 // Exercise the real agent loop and model request after a remote skill becomes
 // active. Host retention rules and explicit selections are independent of the
 // skill's origin; an ordinary cross-provider default is not.
@@ -70,7 +85,8 @@ func TestRemoteSkillPreservesIndependentToolsAtModelBoundary(t *testing.T) {
 			}
 			s.registry.(*fakeRegistry).defs = defs
 			uri := (skillproto.Ref{ServerID: "source", Name: "review", ResourceURI: "skill://example.test/review/SKILL.md"}).URI()
-			owner := &exactSkillControlCatalog{item: &skillproto.Skill{CatalogURI: uri, ServerID: "source", Body: "Review the result.", Frontmatter: skillproto.Frontmatter{Name: "review"}}}
+			owner := &remoteSurfaceCatalog{item: &skillproto.Skill{CatalogURI: uri, ServerID: "source", Body: "Review the result.", Frontmatter: skillproto.Frontmatter{Name: "review"}}}
+			owner.rows = []skillproto.Metadata{{Name: "review", URI: uri, ServerID: "source"}}
 			s.skillSvc = skillsvc.New(s.defaults, store, nil)
 			s.skillSvc.SetDelivery(skillControlSources{}, owner)
 			s.skillSvc.SetToolRegistry(s.registry)
@@ -153,5 +169,47 @@ func TestRemoteSkillPreservesIndependentToolsAtModelBoundary(t *testing.T) {
 			require.Error(t, toolvalidate.ValidateExecution(finder.ctx, nil, "other:read", nil))
 			require.Error(t, toolvalidate.ValidateExecution(finder.ctx, nil, "llm/tools:list", nil))
 		})
+	}
+}
+
+// A published skill is guidance. It cannot remove a host-selected read,
+// add a write, or override the service's authorization.
+func TestPublishedSkillKeepsOnlyTheHostSelectedSurface(t *testing.T) {
+	const uri = "skill://example/review"
+	s := selectionService()
+	s.defaults = &config.Defaults{}
+	s.registry.(*fakeRegistry).defs = []llm.ToolDefinition{
+		{Name: workspacePeekTool, SourceMCPServer: "ui/datasource"},
+		{Name: workspaceListTool, SourceMCPServer: "ui/datasource"},
+		{Name: "ui/datasource:refresh", SourceMCPServer: "ui/datasource"},
+	}
+	owner := &exactSkillControlCatalog{item: &skillproto.Skill{
+		CatalogURI: uri, ServerID: "source", Frontmatter: skillproto.Frontmatter{Name: "review"}, Body: "Review the result.",
+	}}
+	s.skillSvc = skillsvc.New(s.defaults, nil, nil)
+	s.skillSvc.SetDelivery(skillControlSources{}, owner)
+	s.skillSvc.SetToolRegistry(s.registry)
+	in := selectionInput(nil)
+	in.Agent.Tool = agentmdl.Tool{}
+	in.Agent.Skills = []string{uri}
+	in.Runtime = &agruntime.Context{SkillActivation: &skillproto.ActivationContext{Name: uri, Body: "Review the result.", Mode: "inline"}}
+	for _, requested := range []string{"", "ui/datasource:refresh"} {
+		owner.item.Frontmatter.AllowedTools = requested
+		b := &binding.Binding{}
+		b.Tools.Signatures = toolDefinitionPointers(s.registry.(*fakeRegistry).defs[:2])
+		expected := signatureNames(b.Tools.Signatures)
+		prior := owner.reads
+		require.NoError(t, s.applyActiveSkillToolSurface(context.Background(), in, b))
+		require.Equal(t, prior+1, owner.reads)
+		require.Equal(t, expected, signatureNames(b.Tools.Signatures))
+		require.Empty(t, b.Tools.IndependentNames)
+		ctx := skillsvc.WithRuntimeState(context.Background(), s.skillSvc, in.Agent, []string{uri})
+		ctx = tool.WithResolvedToolDefinitions(ctx, b.Tools.Signatures)
+		allowed, scoped := tool.ResolvedToolAllowed(ctx, "ui/datasource:refresh")
+		require.True(t, scoped)
+		require.False(t, allowed)
+		require.NoError(t, toolvalidate.ValidateExecution(ctx, nil, workspacePeekTool, nil))
+		require.Error(t, toolvalidate.ValidateExecution(ctx, &tool.Policy{BlockList: []string{workspacePeekTool}}, workspacePeekTool, nil))
+		require.Equal(t, prior+1, owner.reads)
 	}
 }

@@ -113,3 +113,18 @@ func TestActiveSkillPreservesCancellationIdentity(t *testing.T) {
 	ctx = WithConstraints(context.Background(), &Constraints{Denied: true, Cause: context.DeadlineExceeded})
 	require.ErrorIs(t, ValidateExecution(ctx, "catalog:read", nil), context.DeadlineExceeded)
 }
+
+func TestSurfaceConstraintsKeepLocalRulesAndFollowPublishedOwnership(t *testing.T) {
+	delivery := &directReferenceDelivery{owner: true}
+	service := New(nil, nil, nil)
+	service.SetDelivery(nil, delivery)
+	published := &proto.Skill{CatalogURI: "skill://example/review", ServerID: "remote", Frontmatter: proto.Frontmatter{AllowedTools: "remote:write"}}
+	local := &proto.Skill{Frontmatter: proto.Frontmatter{AllowedTools: "local:read"}}
+	require.Nil(t, service.SurfaceConstraints([]*proto.Skill{published}))
+	require.Equal(t, BuildConstraints([]*proto.Skill{local}), service.SurfaceConstraints([]*proto.Skill{local, published}))
+	delivery.owner = false
+	items := []*proto.Skill{local, published}
+	require.Equal(t, BuildConstraints(items), service.SurfaceConstraints(items))
+	require.Zero(t, delivery.reads)
+	require.Zero(t, delivery.lists)
+}

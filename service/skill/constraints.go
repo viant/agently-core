@@ -125,7 +125,7 @@ func (s *RuntimeState) Constraints() *Constraints {
 		// host's selected tools and the tool provider's own authorization.
 		// Re-reading their publisher here would turn metadata availability
 		// into an additional execution gate for every tool in the turn.
-		if owner, ok := s.service.delivery.(interface{ OwnsReference(string) bool }); ok && owner.OwnsReference(name) {
+		if s.service.ownsPublishedSkill(name) {
 			continue
 		}
 		item, err := s.service.GetVisible(s.ctx, s.agent, name)
@@ -137,6 +137,24 @@ func (s *RuntimeState) Constraints() *Constraints {
 		}
 	}
 	return BuildConstraints(items)
+}
+
+func (s *Service) ownsPublishedSkill(name string) bool {
+	owner, ok := s.delivery.(interface{ OwnsReference(string) bool })
+	return ok && owner.OwnsReference(name)
+}
+
+// SurfaceConstraints applies the same ownership rule as RuntimeState. A
+// published document guides the model but cannot add or remove host tools.
+// Reuse the already resolved skills without another metadata request.
+func (s *Service) SurfaceConstraints(items []*skillproto.Skill) *Constraints {
+	var constrained []*skillproto.Skill
+	for _, item := range items {
+		if item != nil && (item.CatalogURI == "" || !s.ownsPublishedSkill(item.CatalogURI)) {
+			constrained = append(constrained, item)
+		}
+	}
+	return BuildConstraints(constrained)
 }
 
 func BuildConstraints(skills []*skillproto.Skill) *Constraints {

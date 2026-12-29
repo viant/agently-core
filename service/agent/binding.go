@@ -470,7 +470,7 @@ func (s *Service) applyActiveSkillToolSurface(ctx context.Context, input *QueryI
 		}
 	}
 	stageStart = time.Now()
-	constraints := skillsvc.BuildConstraints(state.Skills)
+	constraints := s.skillSvc.SurfaceConstraints(state.Skills)
 	selected, _, err := s.independentlySelectedToolDefinitions(ctx, input, definitions, profile, intakeSelectedToolNames(input, b.Tools.Signatures))
 	writeBindingToolStage(ctx, "active_skill_selection", stageStart, len(selected), false, err)
 	if err != nil {
