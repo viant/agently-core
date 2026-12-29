@@ -394,7 +394,9 @@ func (s *Service) persistTerminalFailureMessage(ctx context.Context, turn runtim
 		return nil
 	}
 	content, attachmentFailure := llm.AttachmentCapabilityUserMessage(runErr)
-	if !attachmentFailure || strings.TrimSpace(content) == "" {
+	if errors.Is(runErr, llm.ErrToolSchemaRejected) {
+		content = "The model rejected a tool definition. Editing your question won’t fix this. Ask your workspace administrator to check the tool configuration."
+	} else if !attachmentFailure || strings.TrimSpace(content) == "" {
 		content = "I couldn’t complete this request. You can review the details and retry."
 	}
 	conversationID := strings.TrimSpace(turn.ConversationID)

@@ -161,7 +161,7 @@ func snapshotBootstrapValue(value interface{}, depth int) (interface{}, bool) {
 	if depth > 1000 {
 		return nil, false
 	}
-	if cloned, ok := cloneJSONValue(value, depth); ok {
+	if cloned, ok := cloneJSONValue(value, depth, false); ok {
 		return cloned, true
 	}
 	switch value := value.(type) {

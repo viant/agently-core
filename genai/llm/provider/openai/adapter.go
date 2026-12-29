@@ -237,6 +237,7 @@ func (c *Client) ToRequestContext(ctx context.Context, request *llm.GenerateRequ
 			for i, tool := range request.Options.Tools {
 				def := tool.Definition
 				def.Normalize() // ensure provider-agnostic, valid JSON schema shapes
+				def.Parameters, _ = toolParameterSchema(def.Parameters)
 				req.Tools[i] = Tool{
 					Type: "function",
 					Function: ToolDefinition{

@@ -321,3 +321,18 @@ func (m *scriptedStreamModel) AdviseBackoff(err error, attempt int) (time.Durati
 	}
 	return m.advisor(err, attempt)
 }
+
+func TestStreamDoesNotRetryRejectedToolSchema(t *testing.T) {
+	failure := fmt.Errorf("%w: service unavailable in a description", llm.ErrToolSchemaRejected)
+	model := &scriptedStreamModel{attempts: []streamAttempt{
+		{events: []llm.StreamEvent{{Err: failure}}},
+		{events: []llm.StreamEvent{assistantChunkEvent("unexpected retry", "stop")}},
+	}}
+	svc := &Service{llmFinder: &fixedFinder{model: model}}
+	cleanup, err := svc.Stream(t.Context(), newStreamInput(registerErrPropagatingHandler()), &StreamOutput{})
+	if cleanup != nil {
+		defer cleanup()
+	}
+	require.ErrorIs(t, err, llm.ErrToolSchemaRejected)
+	require.Equal(t, 1, model.calls)
+}

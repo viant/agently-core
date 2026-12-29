@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/viant/agently-core/genai/llm"
+	"github.com/viant/mcp-protocol/schema"
 )
 
 type cloneSchemaMarshaler struct {
@@ -115,6 +117,43 @@ func TestCloneToolDefinitionIsolation(t *testing.T) {
 			}
 			if _, exists := first.Parameters["properties"].(map[string]interface{})["added"]; exists {
 				t.Fatal("parameter and output schema maps share mutable data")
+			}
+		})
+	}
+}
+
+// MCP decodes exact numeric literals. Cloning a discovered tool must preserve
+// those literals, even when another field needs a JSON round trip.
+func TestMCPToolClonePreservesNumericSchema(t *testing.T) {
+	var tool schema.Tool
+	const raw = `{"name":"lookup","inputSchema":{"type":"object","properties":{"keys":{"type":"array","items":{"anyOf":[{"type":"integer","minimum":-9223372036854775808,"maximum":9223372036854775807},{"type":"string"}]}}}}}`
+	if err := json.Unmarshal([]byte(raw), &tool); err != nil {
+		t.Fatal(err)
+	}
+	def := llm.ToolDefinitionFromMcpTool(&tool)
+	def.SourceMCPServer = "example"
+	def.Normalize()
+	for _, tc := range []struct {
+		name  string
+		extra any
+	}{{"native", true}, {"typed", []string{"sample"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			def.Parameters["examples"] = tc.extra
+			expected, err := json.Marshal(def.Parameters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(expected), "9223372036854775807") {
+				t.Fatal("lost precision during protocol conversion")
+			}
+			for _, cloned := range []*llm.ToolDefinition{cloneCatalogSurface([]*llm.ToolDefinition{def})[0], cloneCatalogSurface(cloneCatalogSurface([]*llm.ToolDefinition{def}))[0]} {
+				got, err := json.Marshal(cloned.Parameters)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(expected) != string(got) {
+					t.Fatalf("tool clone changed schema: %s", got)
+				}
 			}
 		})
 	}

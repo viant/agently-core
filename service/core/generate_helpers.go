@@ -18,7 +18,7 @@ import (
 )
 
 func isTransientNetworkError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, llm.ErrToolSchemaRejected) {
 		return false
 	}
 	var nerr net.Error

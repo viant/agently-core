@@ -1,12 +1,17 @@
 package llm
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	asynccfg "github.com/viant/agently-core/protocol/async"
 	mcpschema "github.com/viant/mcp-protocol/schema"
 )
+
+// ErrToolSchemaRejected indicates that the provider rejected a tool definition
+// before execution. Replaying the same request cannot correct the definition.
+var ErrToolSchemaRejected = errors.New("model rejected a tool definition")
 
 // ApprovalMode defines how a tool's execution approval is handled.
 type ApprovalMode string

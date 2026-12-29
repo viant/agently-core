@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1014,4 +1015,55 @@ func TestStream_ObserverFailureFinalizesBeforeChannelClosure(t *testing.T) {
 	}
 	require.Equal(t, 1, observer.endCount)
 	require.False(t, observer.last.CompletedAt.IsZero())
+}
+
+func TestToolSchemaRejectionUsesStructuredProviderFields(t *testing.T) {
+	for _, tc := range []struct {
+		param    string
+		kind     string
+		rejected bool
+	}{
+		{"tools[2].parameters", "invalid_request_error", true},
+		{"tools[2].function.parameters", "invalid_request_error", true},
+		{"tools[2].parameters", "server_error", false},
+		{"tools[invalid].parameters", "invalid_request_error", false},
+		{"input", "invalid_request_error", false},
+	} {
+		t.Run(tc.param+"/"+tc.kind, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"error":{"message":"example mentions tools[2].parameters","type":%q,"param":%q}}`, tc.kind, tc.param)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(raw))
+			}))
+			defer srv.Close()
+			c := NewClient("test", "gpt-test")
+			c.BaseURL = srv.URL
+			req := &llm.GenerateRequest{Messages: []llm.Message{llm.NewUserMessage("question")}}
+			for _, stream := range []bool{false, true} {
+				obs := &recordingObserver{}
+				ctx := mcbuf.WithObserver(t.Context(), obs)
+				var failure error
+				if stream {
+					events, err := c.Stream(ctx, req)
+					require.NoError(t, err)
+					for event := range events {
+						if event.Err != nil {
+							failure = event.Err
+						}
+					}
+				} else {
+					_, failure = c.Generate(ctx, req)
+				}
+				require.Error(t, failure)
+				require.Equal(t, tc.rejected, errors.Is(failure, llm.ErrToolSchemaRejected))
+				require.ErrorContains(t, failure, "status 400")
+				require.Equal(t, 1, obs.endCount)
+				require.JSONEq(t, raw, string(obs.last.ResponseJSON))
+				if tc.rejected {
+					require.Equal(t, "tool_schema_rejected", obs.last.ErrorCode)
+				}
+			}
+		})
+	}
 }

@@ -93,29 +93,33 @@ type openAIErrorEnvelope struct {
 	} `json:"response"`
 }
 
-func parseOpenAIError(resp []byte) (string, string) {
+func parseOpenAIError(resp []byte) openAIErrorBody {
 	raw := bytes.TrimSpace(resp)
 	if len(raw) == 0 {
-		return "", ""
+		return openAIErrorBody{}
 	}
 	// Support both top-level error and Responses API wrapper: { response: { error: ... } }
 	var w openAIErrorEnvelope
 	if json.Unmarshal(raw, &w) != nil {
-		return "", ""
+		return openAIErrorBody{}
 	}
 	errObj := w.Error
 	if strings.TrimSpace(errObj.Message) == "" {
 		errObj = w.Response.Error
 	}
+	errObj.Code = strings.TrimSpace(errObj.Code)
+	return errObj
+}
+
+func (errObj openAIErrorBody) description() string {
 	msg := strings.TrimSpace(errObj.Message)
-	code := strings.TrimSpace(errObj.Code)
 	if msg == "" {
-		return "", code
+		return ""
 	}
 	if strings.TrimSpace(errObj.Type) != "" || strings.TrimSpace(errObj.Param) != "" {
 		msg = fmt.Sprintf("%s (type=%s, param=%s)", msg, strings.TrimSpace(errObj.Type), strings.TrimSpace(errObj.Param))
 	}
-	return msg, code
+	return msg
 }
 
 func endObserverErrorOnce(observer mcbuf.Observer, ctx context.Context, model string, respJSON []byte, errMsg, errCode string, ended *bool) error {
@@ -391,25 +395,13 @@ func (c *Client) generateViaResponses(ctx context.Context, request *llm.Generate
 			}
 			return nil, fmt.Errorf("openai continuation error: %s", string(respBytes))
 		}
+		failure, code := providerHTTPError("OpenAI API", resp, respBytes)
 		if observer != nil {
-			if obErr := observer.OnCallEnd(ctx, mcbuf.Info{Provider: "openai", Model: req.Model, ModelKind: "chat", ResponseJSON: respBytes, CompletedAt: time.Now(), Err: fmt.Sprintf("status %d", resp.StatusCode)}); obErr != nil {
-				msg, _ := parseOpenAIError(respBytes)
-				if msg == "" {
-					msg = string(respBytes)
-				}
-				if resp.StatusCode == http.StatusServiceUnavailable {
-					baseErr := fmt.Errorf("OpenAI API error (status %d): %s", resp.StatusCode, msg)
-					return nil, fmt.Errorf("%w (observer OnCallEnd failed: %v)", withOpenAIRetryAfter(baseErr, resp.StatusCode, resp.Header), obErr)
-				}
-				return nil, fmt.Errorf("OpenAI API error (status %d): %s (observer OnCallEnd failed: %v)", resp.StatusCode, msg, obErr)
+			if obErr := observer.OnCallEnd(ctx, mcbuf.Info{Provider: "openai", Model: req.Model, ModelKind: "chat", ResponseJSON: respBytes, CompletedAt: time.Now(), Err: fmt.Sprintf("status %d", resp.StatusCode), ErrorCode: code}); obErr != nil {
+				return nil, fmt.Errorf("%w (observer OnCallEnd failed: %v)", failure, obErr)
 			}
 		}
-		msg, _ := parseOpenAIError(respBytes)
-		if msg == "" {
-			msg = string(respBytes)
-		}
-		baseErr := fmt.Errorf("OpenAI API error (status %d): %s", resp.StatusCode, msg)
-		return nil, withOpenAIRetryAfter(baseErr, resp.StatusCode, resp.Header)
+		return nil, failure
 	}
 	lr, perr := c.parseGenerateResponse(req.Model, respBytes)
 	// Observer end
@@ -736,25 +728,13 @@ func (c *Client) generateViaChatCompletion(ctx context.Context, request *llm.Gen
 			}
 			return nil, fmt.Errorf("openai continuation error: %s", string(respBytes))
 		}
+		failure, code := providerHTTPError("OpenAI Chat API (chat.completions)", resp, respBytes)
 		if observer != nil {
-			if obErr := observer.OnCallEnd(ctx, mcbuf.Info{Provider: "openai", Model: req.Model, ModelKind: "chat", ResponseJSON: respBytes, CompletedAt: time.Now(), Err: fmt.Sprintf("status %d", resp.StatusCode)}); obErr != nil {
-				msg, _ := parseOpenAIError(respBytes)
-				if msg == "" {
-					msg = string(respBytes)
-				}
-				if resp.StatusCode == http.StatusServiceUnavailable {
-					baseErr := fmt.Errorf("OpenAI Chat API (chat.completions) error (status %d): %s", resp.StatusCode, msg)
-					return nil, fmt.Errorf("%w (observer OnCallEnd failed: %v)", withOpenAIRetryAfter(baseErr, resp.StatusCode, resp.Header), obErr)
-				}
-				return nil, fmt.Errorf("OpenAI Chat API (chat.completions) error (status %d): %s (observer OnCallEnd failed: %v)", resp.StatusCode, msg, obErr)
+			if obErr := observer.OnCallEnd(ctx, mcbuf.Info{Provider: "openai", Model: req.Model, ModelKind: "chat", ResponseJSON: respBytes, CompletedAt: time.Now(), Err: fmt.Sprintf("status %d", resp.StatusCode), ErrorCode: code}); obErr != nil {
+				return nil, fmt.Errorf("%w (observer OnCallEnd failed: %v)", failure, obErr)
 			}
 		}
-		msg, _ := parseOpenAIError(respBytes)
-		if msg == "" {
-			msg = string(respBytes)
-		}
-		baseErr := fmt.Errorf("OpenAI Chat API (chat.completions) error (status %d): %s", resp.StatusCode, msg)
-		return nil, withOpenAIRetryAfter(baseErr, resp.StatusCode, resp.Header)
+		return nil, failure
 	}
 	lr, perr := c.parseGenerateResponse(req.Model, respBytes)
 	// Observer end
@@ -1005,13 +985,8 @@ func (c *Client) Stream(ctx context.Context, request *llm.GenerateRequest) (<-ch
 						events <- llm.StreamEvent{Err: fmt.Errorf("websocket fallback read failed: %w", readErr)}
 						return
 					}
-					if resp.StatusCode == http.StatusServiceUnavailable {
-						msg, _ := parseOpenAIError(respBody)
-						if msg == "" {
-							msg = strings.TrimSpace(string(respBody))
-						}
-						full := fmt.Sprintf("OpenAI API error (status %d): %s", resp.StatusCode, msg)
-						events <- llm.StreamEvent{Err: withOpenAIRetryAfter(fmt.Errorf("%s", full), resp.StatusCode, resp.Header)}
+					if resp.StatusCode >= http.StatusBadRequest {
+						proc.httpFailure(resp, respBody)
 						return
 					}
 					proc.respBody = respBody
@@ -1071,40 +1046,9 @@ func (c *Client) Stream(ctx context.Context, request *llm.GenerateRequest) (<-ch
 			orig:     request,
 		}
 		// Handle HTTP error status codes by reading full body for error parsing.
-		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+		if resp.StatusCode >= http.StatusBadRequest {
 			respBody, _ := io.ReadAll(resp.Body)
-			msg, code := parseOpenAIError(respBody)
-			if msg == "" {
-				msg = fmt.Sprintf("OpenAI API error (status %d): %s", resp.StatusCode, string(respBody))
-			} else {
-				msg = fmt.Sprintf("OpenAI API error (status %d): %s", resp.StatusCode, msg)
-			}
-			events <- llm.StreamEvent{Err: fmt.Errorf("%s", msg)}
-			if proc.observer != nil && !proc.state.ended {
-				if obErr := endObserverErrorOnce(proc.observer, proc.ctx, proc.state.lastModel, respBody, msg, code, &proc.state.ended); obErr != nil {
-					events <- llm.StreamEvent{Err: fmt.Errorf("observer OnCallEnd failed: %w", obErr)}
-					return
-				}
-			}
-			return
-		}
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode >= http.StatusBadRequest {
-			respBody, _ := io.ReadAll(resp.Body)
-			msg, code := parseOpenAIError(respBody)
-			if msg == "" {
-				msg = strings.TrimSpace(string(respBody))
-			}
-			full := fmt.Sprintf("OpenAI API error (status %d): %s", resp.StatusCode, msg)
-			streamErr := error(fmt.Errorf("%s", full))
-			if resp.StatusCode == http.StatusServiceUnavailable {
-				streamErr = withOpenAIRetryAfter(streamErr, resp.StatusCode, resp.Header)
-			}
-			events <- llm.StreamEvent{Err: streamErr}
-			if proc.observer != nil && !proc.state.ended {
-				if obErr := endObserverErrorOnce(proc.observer, proc.ctx, proc.state.lastModel, respBody, full, code, &proc.state.ended); obErr != nil {
-					events <- llm.StreamEvent{Err: fmt.Errorf("observer OnCallEnd failed: %w", obErr)}
-				}
-			}
+			proc.httpFailure(resp, respBody)
 			return
 		}
 		// Normal SSE handling: stream line-by-line while buffering for logging.
@@ -1119,7 +1063,8 @@ func (c *Client) Stream(ctx context.Context, request *llm.GenerateRequest) (<-ch
 				// If no SSE data was seen, the response may be a JSON error body.
 				if !gotSSEData {
 					respBody := proc.respBody
-					if msg, code := parseOpenAIError(respBody); msg != "" {
+					if failure := parseOpenAIError(respBody); failure.description() != "" {
+						msg, code := failure.description(), failure.Code
 						if isContinuationError(respBody) {
 							full := fmt.Sprintf("openai continuation error: %s", msg)
 							events <- llm.StreamEvent{Err: fmt.Errorf("%s", full)}
@@ -1129,13 +1074,7 @@ func (c *Client) Stream(ctx context.Context, request *llm.GenerateRequest) (<-ch
 								}
 							}
 						} else {
-							full := fmt.Sprintf("OpenAI API error (status %d): %s", resp.StatusCode, msg)
-							events <- llm.StreamEvent{Err: fmt.Errorf("%s", full)}
-							if proc.observer != nil && !proc.state.ended {
-								if obErr := endObserverErrorOnce(proc.observer, proc.ctx, proc.state.lastModel, respBody, full, code, &proc.state.ended); obErr != nil {
-									events <- llm.StreamEvent{Err: fmt.Errorf("observer OnCallEnd failed: %w", obErr)}
-								}
-							}
+							proc.httpFailure(resp, respBody)
 						}
 					}
 				}

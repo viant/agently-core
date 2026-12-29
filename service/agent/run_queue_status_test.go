@@ -818,3 +818,25 @@ func TestService_FinalizeTurn_FailurePreservesPartialResponseAndPrivateCause(t *
 	}
 	require.Equal(t, 2, count, "partial evidence and terminal response must both remain visible")
 }
+
+func TestFinalizeTurnToolDefinitionFailure(t *testing.T) {
+	ctx := t.Context()
+	client := memconv.New()
+	svc := &Service{conversation: client}
+	seedTurnState(t, ctx, client, "c1", "t1", "m1", "pending")
+	turn := memory.TurnMeta{ConversationID: "c1", TurnID: "t1", ParentMessageID: "m1"}
+	failure := errors.Join(llm.ErrToolSchemaRejected, errors.New("private provider detail"))
+	require.ErrorIs(t, svc.finalizeTurn(ctx, turn, "failed", failure), llm.ErrToolSchemaRejected)
+	got, err := client.GetConversation(ctx, "c1")
+	require.NoError(t, err)
+	require.Len(t, got.Transcript, 1)
+	var responses []string
+	for _, msg := range got.Transcript[0].Message {
+		if msg != nil && msg.Role == "assistant" {
+			responses = append(responses, valueOrEmpty(msg.Content))
+		}
+	}
+	require.Len(t, responses, 1)
+	require.Contains(t, responses[0], "tool definition")
+	require.NotContains(t, responses[0], "private provider detail")
+}

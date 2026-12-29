@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -671,8 +672,11 @@ func cloneToolDefinitions(in []llm.ToolDefinition) []llm.ToolDefinition {
 
 func cloneToolDefinition(in llm.ToolDefinition) llm.ToolDefinition {
 	out := in
-	out.Parameters = cloneInterfaceMap(in.Parameters)
-	out.OutputSchema = cloneInterfaceMap(in.OutputSchema)
+	// Retain the MCP decoder's exact JSON numbers across discovery, catalog
+	// caching and per-turn copies. Each provider adapts its own wire schema.
+	preserveNumbers := in.SourceMCPServer != ""
+	out.Parameters = cloneSchemaMap(in.Parameters, preserveNumbers)
+	out.OutputSchema = cloneSchemaMap(in.OutputSchema, preserveNumbers)
 	if len(in.Required) > 0 {
 		out.Required = append([]string(nil), in.Required...)
 	}
@@ -680,10 +684,14 @@ func cloneToolDefinition(in llm.ToolDefinition) llm.ToolDefinition {
 }
 
 func cloneInterfaceMap(src map[string]interface{}) map[string]interface{} {
+	return cloneSchemaMap(src, false)
+}
+
+func cloneSchemaMap(src map[string]interface{}, preserveNumbers bool) map[string]interface{} {
 	if len(src) == 0 {
 		return nil
 	}
-	if value, ok := cloneJSONValue(src, 0); ok {
+	if value, ok := cloneJSONValue(src, 0, preserveNumbers); ok {
 		return value.(map[string]interface{})
 	}
 	raw, err := json.Marshal(src)
@@ -695,16 +703,19 @@ func cloneInterfaceMap(src map[string]interface{}) map[string]interface{} {
 		return out
 	}
 	out := map[string]interface{}{}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if preserveNumbers {
+		decoder.UseNumber()
+	}
+	if err := decoder.Decode(&out); err != nil {
 		return map[string]interface{}{}
 	}
 	return out
 }
 
-// cloneJSONValue copies values already in the representation produced by
-// json.Unmarshal. Anything else must use the original whole-map JSON round trip
-// so custom marshalers, number conversion, and error handling stay unchanged.
-func cloneJSONValue(value interface{}, depth int) (interface{}, bool) {
+// cloneJSONValue copies values native to the configured JSON decoder.
+// Typed containers and custom marshalers use the whole-map fallback.
+func cloneJSONValue(value interface{}, depth int, preserveNumbers bool) (interface{}, bool) {
 	// Bound recursion for cyclic inputs; the JSON fallback handles their errors.
 	if depth > 1000 {
 		return nil, false
@@ -714,6 +725,8 @@ func cloneJSONValue(value interface{}, depth int) (interface{}, bool) {
 		return value, true
 	case string:
 		return value, utf8.ValidString(value)
+	case json.Number:
+		return value, preserveNumbers
 	case float64:
 		return value, !math.IsNaN(value) && !math.IsInf(value, 0)
 	case map[string]interface{}:
@@ -725,7 +738,7 @@ func cloneJSONValue(value interface{}, depth int) (interface{}, bool) {
 			if !utf8.ValidString(key) {
 				return nil, false
 			}
-			cloned, ok := cloneJSONValue(item, depth+1)
+			cloned, ok := cloneJSONValue(item, depth+1, preserveNumbers)
 			if !ok {
 				return nil, false
 			}
@@ -738,7 +751,7 @@ func cloneJSONValue(value interface{}, depth int) (interface{}, bool) {
 		}
 		out := make([]interface{}, len(value))
 		for i, item := range value {
-			cloned, ok := cloneJSONValue(item, depth+1)
+			cloned, ok := cloneJSONValue(item, depth+1, preserveNumbers)
 			if !ok {
 				return nil, false
 			}
