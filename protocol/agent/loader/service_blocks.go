@@ -42,6 +42,14 @@ func (s *Service) parseToolBlockInto(valueNode *yml.Node, target *agentmdl.Tool)
 					if v.Kind == yaml.ScalarNode {
 						t.Name = strings.TrimSpace(v.Value)
 					}
+				case "alwaysinclude":
+					if err := (*yaml.Node)(v).Decode(&t.AlwaysInclude); err != nil {
+						return fmt.Errorf("invalid tool.alwaysInclude: %w", err)
+					}
+				case "tier":
+					if err := (*yaml.Node)(v).Decode(&t.Tier); err != nil {
+						return fmt.Errorf("invalid tool.tier: %w", err)
+					}
 				case "pattern": // backward compat: copy to Name
 					if v.Kind == yaml.ScalarNode {
 						logx.Warnf("agent-loader", "legacy tool.items.pattern is deprecated; prefer tool.bundles or tool.items.name pattern=%q", strings.TrimSpace(v.Value))
