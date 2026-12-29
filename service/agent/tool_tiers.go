@@ -175,6 +175,9 @@ func initialToolDefinitions(ctx context.Context, input *QueryInput, definitions 
 	// Exact trusted caller/profile choices are selections too; wildcard defaults
 	// and owning-bundle membership alone never activate on-demand tools.
 	exact := append([]string(nil), input.ToolsAllowed...)
+	if len(bindingWorkspaceRefs(ctx)) > 0 {
+		exact = append(exact, workspacePeekTool, workspaceListTool)
+	}
 	if profile := selectedPromptProfileFromContext(ctx); profile != nil {
 		exact = append(exact, profile.PreferredTools...)
 	}

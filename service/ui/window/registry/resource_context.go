@@ -2,7 +2,9 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	identity "github.com/viant/agently-core/protocol/resource"
 	"github.com/viant/agently-core/runtime/requestctx"
@@ -44,4 +46,105 @@ func (r *Registry) WindowRequestContext(ctx context.Context, namespace, clientID
 		}
 	}
 	return requestctx.WithWindowTarget(requestctx.WithResolvedResource(ctx, *pin), privateTarget), nil
+}
+
+// ReadDataSourceWindow admits only a list or peek. Published observations are
+// never entered into command routing, selection state, or window history.
+func (r *Registry) ReadDataSourceWindow(ctx context.Context, conversationID, clientID, windowID, key string, requested *identity.ResolvedResource, target *types.WindowTarget, ref string) (string, *WindowSnapshot, error) {
+	clientID, windowID, key = strings.TrimSpace(clientID), strings.TrimSpace(windowID), strings.TrimSpace(key)
+	win, handled, err := r.readPublishedDataSourceWindow(ctx, conversationID, clientID, windowID, key, requested, target, ref)
+	if handled || err != nil {
+		return clientID, win, err
+	}
+	id, namespace, _, win, err := r.FindReadableWindow(ctx, conversationID, clientID, windowID, key)
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err = r.WindowRequestContext(ctx, namespace, id, win, requested, target); err != nil {
+		return "", nil, err
+	}
+	return id, win, nil
+}
+
+// PublishedDataSourceRefs is an optional binding hint. Never search client
+// history or another window when the requested publication is absent.
+func (r *Registry) PublishedDataSourceRefs(ctx context.Context, conversationID, clientID, windowID, key string) ([]string, error) {
+	win, _, err := r.readPublishedDataSourceWindow(ctx, conversationID, clientID, windowID, key, nil, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	// The UI publishes a placeholder for every declared datasource. Prefer
+	// actual observations so empty placeholders cannot crowd them out.
+	var metrics, rows []string
+	for _, ref := range ListDataSourceRefs(win) {
+		ds := win.DataSources[ref]
+		if populatedObservation(ds.Metrics) {
+			metrics = append(metrics, ref)
+		} else if populatedObservation(ds.Collection) || populatedObservation(ds.Control["error"]) || len(ds.Form) != 0 {
+			rows = append(rows, ref)
+		}
+	}
+	return append(metrics, rows...), nil
+}
+
+func populatedObservation(value any) bool {
+	switch item := value.(type) {
+	case nil:
+		return false
+	case map[string]any:
+		return len(item) > 0
+	case []any:
+		return len(item) > 0
+	case string:
+		return item != ""
+	default:
+		return true // zero and false are real observations
+	}
+}
+
+func (r *Registry) readPublishedDataSourceWindow(ctx context.Context, conversationID, clientID, windowID, key string, requested *identity.ResolvedResource, target *types.WindowTarget, ref string) (*WindowSnapshot, bool, error) {
+	observed, handled, err := r.bridge.ReadPublishedSnapshot(ctx, clientID, windowID)
+	if err != nil || !handled {
+		return nil, handled, err
+	}
+	if preferred := requestctx.PreferredUIClientIDFromContext(ctx); preferred != "" && preferred != "default" && preferred != clientID {
+		return nil, true, identity.ErrResourceDenied
+	}
+	if observed == nil || observed.Variant == nil || observed.Variant.Window == nil || requested != nil {
+		return nil, true, identity.ErrResourceDenied
+	}
+	var win WindowSnapshot
+	if err := json.Unmarshal(observed.Window, &win); err != nil {
+		return nil, true, fmt.Errorf("decode published window snapshot: %w", err)
+	}
+	definition := observed.Variant.Window
+	if win.WindowID != windowID || key != "" && key != win.WindowKey ||
+		target != nil && !types.SameConsumerWindowTarget(target, definition.ResourceTarget) ||
+		win.ResourceTarget != nil && !types.SameConsumerWindowTarget(win.ResourceTarget, definition.ResourceTarget) {
+		return nil, true, identity.ErrResourceDenied
+	}
+	// Reuse the conversation rules for both hosted and application-section windows.
+	scope := &Snapshot{ConversationID: observed.ConversationID, Windows: []WindowSnapshot{win}}
+	if !snapshotBelongsToConversation(scope, conversationID) || !windowVisibleToConversation(win, conversationID) {
+		return nil, true, identity.ErrResourceDenied
+	}
+	allowed := make(map[string]DataSourceSnapshot)
+	for id, ds := range win.DataSources {
+		if _, ok := observed.Variant.DataSources[id]; !ok || (ref != "" && ref != id) || (ds.DataSourceRef != "" && ds.DataSourceRef != id) {
+			continue
+		}
+		allowed[id] = ds
+	}
+	// Only server-authored metadata may determine which fields need redaction.
+	result := &WindowSnapshot{WindowID: windowID, WindowKey: win.WindowKey, DataSources: allowed}
+	if ref != "" {
+		encoded, err := json.Marshal(types.ConsumerWindow(definition))
+		if err != nil {
+			return nil, true, err
+		}
+		if err = json.Unmarshal(encoded, &result.Metadata); err != nil {
+			return nil, true, err
+		}
+	}
+	return result, true, nil
 }

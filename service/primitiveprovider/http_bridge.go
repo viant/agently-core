@@ -263,7 +263,7 @@ func (h *uiRPCHandler) handle(ctx context.Context, method string, params json.Ra
 		if len(p.Data) == 0 {
 			return nil, jsonrpc.NewInvalidParamsError("data required", nil)
 		}
-		h.bridge.hub.setSnapshot(ns, clientID, p.Data)
+		h.bridge.hub.setSessionSnapshot(ns, clientID, p.Data, sessionIDFromContext(ctx))
 		return mustJSON(map[string]any{"ok": true}), nil
 	case "ui.snapshot.get":
 		var p struct {

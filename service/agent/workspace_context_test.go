@@ -149,3 +149,23 @@ func TestWorkspaceContextRetainsCanonicalResourceIdentity(t *testing.T) {
 	raw, _ := json.Marshal(b.Documents.Items[0])
 	require.Contains(t, string(raw), "window://example/detail")
 }
+
+func TestWorkspaceObservedRefsAreScopedAndBounded(t *testing.T) {
+	input := &QueryInput{Context: workspaceFixture(t, `{"workspace":{"windowId":"instance","windowKey":"window://example/detail","observedDataSourceRefs":["forged"]}}`)}
+	b := &binding.Binding{}
+	refs := []string{"observed"}
+	for i := 0; i < 32; i++ {
+		refs = append(refs, fmt.Sprintf("record-%02d", i))
+	}
+	appendWorkspaceContextDocument(input, b, refs...)
+	require.NotContains(t, b.Documents.Items[0].PageContent, "observedDataSourceRefs")
+	b.Tools.Signatures = []*llm.ToolDefinition{{Name: "ui_datasource-peek"}}
+	appendWorkspaceContextDocument(input, b, refs...)
+	require.Len(t, b.Documents.Items, 1)
+	text := b.Documents.Items[0].PageContent
+	require.Contains(t, text, `"observedDataSourceRefs":["observed"`)
+	require.NotContains(t, text, "forged")
+	require.NotContains(t, text, "record-15")
+	appendWorkspaceContextDocument(input, b)
+	require.NotContains(t, b.Documents.Items[0].PageContent, "observedDataSourceRefs")
+}

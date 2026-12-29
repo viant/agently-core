@@ -75,6 +75,7 @@ type snapshotMsg struct {
 }
 
 type snapshotState struct {
+	sessionID  string
 	Data       json.RawMessage
 	UpdatedAt  time.Time
 	LastPollAt time.Time
@@ -133,6 +134,10 @@ func NewHub(cfg *Config) *Hub {
 }
 
 func (h *Hub) setSnapshot(ns, clientID string, data json.RawMessage) {
+	h.setSessionSnapshot(ns, clientID, data, "")
+}
+
+func (h *Hub) setSessionSnapshot(ns, clientID string, data json.RawMessage, sessionID string) {
 	if ns == "" {
 		ns = "default"
 	}
@@ -145,6 +150,7 @@ func (h *Hub) setSnapshot(ns, clientID string, data json.RawMessage) {
 	}
 	prev := h.snapshots[ns][clientID]
 	h.snapshots[ns][clientID] = snapshotState{
+		sessionID:  sessionID,
 		Data:       data,
 		UpdatedAt:  time.Now(),
 		LastPollAt: prev.LastPollAt,

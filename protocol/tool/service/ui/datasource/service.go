@@ -248,11 +248,7 @@ func (s *Service) list(ctx context.Context, in, out interface{}) error {
 		return svc.NewInvalidOutputError(out)
 	}
 	conversationID := strings.TrimSpace(runtimerequestctx.ConversationIDFromContext(ctx))
-	clientID, namespace, _, win, err := s.reg.FindReadableWindow(ctx, conversationID, requestedClientID(ctx, input.ClientID), input.WindowID, input.WindowKey)
-	if err != nil {
-		return err
-	}
-	ctx, err = s.reg.WindowRequestContext(ctx, namespace, clientID, win, input.Resource, input.Target)
+	clientID, win, err := s.reg.ReadDataSourceWindow(ctx, conversationID, requestedClientID(ctx, input.ClientID), input.WindowID, input.WindowKey, input.Resource, input.Target, "")
 	if err != nil {
 		return err
 	}
@@ -274,11 +270,7 @@ func (s *Service) peek(ctx context.Context, in, out interface{}) error {
 		return svc.NewInvalidOutputError(out)
 	}
 	conversationID := strings.TrimSpace(runtimerequestctx.ConversationIDFromContext(ctx))
-	clientID, namespace, _, win, err := s.reg.FindReadableWindow(ctx, conversationID, requestedClientID(ctx, input.ClientID), input.WindowID, input.WindowKey)
-	if err != nil {
-		return err
-	}
-	ctx, err = s.reg.WindowRequestContext(ctx, namespace, clientID, win, input.Resource, input.Target)
+	clientID, win, err := s.reg.ReadDataSourceWindow(ctx, conversationID, requestedClientID(ctx, input.ClientID), input.WindowID, input.WindowKey, input.Resource, input.Target, strings.TrimSpace(input.DataSourceRef))
 	if err != nil {
 		return err
 	}

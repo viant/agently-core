@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"time"
 
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"github.com/viant/agently-core/protocol/primitive/observe"
@@ -24,6 +25,7 @@ type PublishedDatasourceOperate func(context.Context, *dsproto.DataSource, strin
 type PublishedDatasourceExecute func(context.Context, *dsproto.DataSource, map[string]interface{}, map[string]any) (*api.FetchDatasourceOutput, error)
 type VerifiedWindowOwner func(context.Context) (string, error)
 type publishedWindowBinding struct {
+	admittedAt                                    time.Time
 	clientID, provider, uri, hash, owner, session string
 	target                                        *types.WindowTarget
 	descriptors                                   map[string]json.RawMessage
@@ -117,7 +119,13 @@ func (b *PublishedWindowBindings) Bind(ctx context.Context, clientID, windowID, 
 	}
 	entry := publishedWindowBinding{clientID: clientID, provider: providerIdentity, uri: uri, hash: hash, owner: owner, session: session, target: cloneTarget(variant.Window.ResourceTarget), descriptors: copied}
 	b.mu.Lock()
-	b.entries[bindingKey(owner, session, windowID)] = entry
+	key := bindingKey(owner, session, windowID)
+	entry.admittedAt = time.Now()
+	if previous, ok := b.entries[key]; ok && previous.clientID == clientID && previous.provider == providerIdentity && previous.uri == uri && previous.hash == hash && types.SameWindowTarget(previous.target, entry.target) {
+		// An unchanged conditional metadata GET does not republish the UI snapshot.
+		entry.admittedAt = previous.admittedAt
+	}
+	b.entries[key] = entry
 	b.mu.Unlock()
 	return nil
 }
@@ -245,4 +253,39 @@ func (b *PublishedWindowBindings) Operate(ctx context.Context, windowID, id, ope
 		return nil, true, identity.ErrResourceDenied
 	}
 	return out, true, nil
+}
+
+// ReadPublishedWindow re-admits the bound variant locally for a UI observation.
+// A client snapshot supplies neither a grant nor a resource revision. No
+// datasource is executed and no legacy resource lease is synthesized.
+func (b *PublishedWindowBindings) ReadPublishedWindow(ctx context.Context, clientID, windowID, windowKey string, observed time.Time) (*types.WindowResourceVariant, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, true, err
+	}
+	entry, ok, err := b.lookup(ctx, windowID)
+	if err != nil || !ok {
+		return nil, ok, err
+	}
+	if entry.clientID != clientID || entry.uri != windowKey || observed.IsZero() {
+		return nil, true, identity.ErrResourceDenied
+	}
+	if observed.Before(entry.admittedAt) {
+		return nil, true, identity.ErrResourceStale
+	}
+	current, hash, err := b.open(ctx, entry.provider, entry.uri, cloneTarget(entry.target))
+	if err != nil {
+		return nil, true, err
+	}
+	if current == nil || current.Window == nil || hash != entry.hash || !types.SameWindowTarget(current.Window.ResourceTarget, entry.target) {
+		return nil, true, identity.ErrResourceStale
+	}
+	// The window may have closed or been replaced while the replica checked it.
+	fresh, found, err := b.lookup(ctx, windowID)
+	if err != nil {
+		return nil, true, err
+	}
+	if !found || fresh.owner != entry.owner || fresh.session != entry.session || fresh.clientID != clientID || fresh.admittedAt != entry.admittedAt {
+		return nil, true, identity.ErrResourceStale
+	}
+	return current, true, ctx.Err()
 }

@@ -195,6 +195,9 @@ func NewAPIHandler(ctx context.Context, opts APIOptions) (http.Handler, error) {
 		sdk.WithAGUIDemoBackends(opts.AGUIDemoBackends...),
 	}
 	if opts.PublishedWindowBindings != nil {
+		if opts.Runtime.UIBridge != nil {
+			opts.Runtime.UIBridge.SetPublishedWindowReader(opts.PublishedWindowBindings)
+		}
 		handlerOpts = append(handlerOpts, sdk.WithPublishedWindowBindings(opts.PublishedWindowBindings))
 	}
 	if opts.MCPUIResourceContextBinder != nil {

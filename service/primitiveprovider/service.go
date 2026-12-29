@@ -16,11 +16,12 @@ import (
 )
 
 type Service struct {
-	cfg          *Config
-	hub          *Hub
-	ns           *NamespaceService
-	resourceMu   sync.Mutex
-	resourcePins map[windowPinKey]windowResourcePin
+	publishedReads PublishedWindowReader
+	cfg            *Config
+	hub            *Hub
+	ns             *NamespaceService
+	resourceMu     sync.Mutex
+	resourcePins   map[windowPinKey]windowResourcePin
 }
 
 func NewService(cfg *Config) *Service {
