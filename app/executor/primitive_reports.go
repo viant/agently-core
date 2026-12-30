@@ -133,6 +133,8 @@ func registerUserPrimitiveProvider(out *Runtime, reports *userprovider.Reports) 
 			primitive.WorkflowKind: validateWorkspaceWorkflow,
 		}
 		source := userprovider.NewResources(reports, workspaceresource.Store{Invoker: out.Native}, name, workspace.Root(), out.PrimitiveProviders.Actor, definitions)
+		source.SetGateway(out.PrimitiveProviders)
+		out.PersonalResources = source
 		catalog, authoring = source, source
 		for kind, validate := range definitions {
 			validators[kind] = validate

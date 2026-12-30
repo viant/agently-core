@@ -10,6 +10,10 @@ import (
 )
 
 type WorkspaceTools struct {
+	Definitions interface {
+		Methods() svc.Signatures
+		Method(string) (svc.Executable, error)
+	}
 	runtime              *Runtime
 	SetBrowserVisibility func(context.Context, *WorkspaceMutation) (*WorkspaceMutationReceipt, error)
 }
@@ -38,11 +42,15 @@ type WorkspaceMutationReceipt struct {
 
 func NewWorkspaceTools(runtime *Runtime) *WorkspaceTools { return &WorkspaceTools{runtime: runtime} }
 func (*WorkspaceTools) Name() string                     { return "my_workspace" }
-func (*WorkspaceTools) Methods() svc.Signatures {
-	return svc.Signatures{
+func (s *WorkspaceTools) Methods() svc.Signatures {
+	methods := svc.Signatures{
 		{Name: "get", Description: "Read the current user's personal My workspace groups, exact window/report pins and navigation visibility. Presentation preferences only; this does not discover tools or grant access.", Input: reflect.TypeOf(&WorkspaceReadRequest{}), Output: reflect.TypeOf(&WorkspacePreferences{})},
-		{Name: "update", Description: "Apply one requested My workspace navigation edit: pin an existing window or report by exact provider and URI, unpin, create/rename/remove/reorder groups, move/rename items, show/hide My workspace, set_presentation to menu/tiles/both, set_title, rename_application, rename_menu, or show/hide an application/menu in the active browser only. Browser visibility requires a signed-in browser attached to this conversation; it never writes server visibility preferences. Labels and visibility are personal presentation only. Hiding only changes navigation; LLM tools and data permissions remain available. Pinning never clones or runs a report. Use stable item/group IDs; do not invent resource URIs. Explicit set_default/clear_default controls the preferred personal copy for unqualified conversational report requests; exact URIs, menu pins and open windows never use this substitution. First pin enables an unset menu preference; explicit disable is preserved.", Input: reflect.TypeOf(&WorkspaceMutation{}), Output: reflect.TypeOf(&WorkspaceMutationReceipt{})},
+		{Name: "update", Description: "Apply one requested My workspace navigation edit: pin an existing window or report by exact provider and URI, unpin, create/rename/remove/reorder groups, move/rename items, show/hide My workspace, set_presentation to menu/tiles/both, set_title, rename_application, rename_menu, or show/hide an application/menu in the active browser only. Browser visibility requires a signed-in browser attached to this conversation; it never writes server visibility preferences. Labels and visibility are personal presentation only. Hiding only changes navigation; LLM tools and data permissions remain available. Pinning never clones or runs a report. Use stable item/group IDs; do not invent resource URIs. Explicit set_default/clear_default controls the preferred personal copy for unqualified report, playbook (Agent), skill and workflow requests; exact URIs, menu pins and open windows never use this substitution. First pin enables an unset menu preference; explicit disable is preserved.", Input: reflect.TypeOf(&WorkspaceMutation{}), Output: reflect.TypeOf(&WorkspaceMutationReceipt{})},
 	}
+	if s.Definitions != nil {
+		methods = append(methods, s.Definitions.Methods()...)
+	}
+	return methods
 }
 func (s *WorkspaceTools) Method(name string) (svc.Executable, error) {
 	switch name {
@@ -110,6 +118,9 @@ func (s *WorkspaceTools) Method(name string) (svc.Executable, error) {
 			return nil
 		}, nil
 	default:
+		if s.Definitions != nil {
+			return s.Definitions.Method(name)
+		}
 		return nil, svc.NewMethodNotFoundError(name)
 	}
 }

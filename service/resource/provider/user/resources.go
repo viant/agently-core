@@ -1,6 +1,7 @@
 package user
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -13,12 +14,14 @@ import (
 	primitive "github.com/viant/agently-core/protocol/primitive"
 	identity "github.com/viant/agently-core/protocol/resource"
 	"github.com/viant/agently-core/service/resource/provider"
+	shared "github.com/viant/forge/backend/resourcehost"
 )
 
 // Resources adds kind-neutral definitions to the existing user catalog.
 // Reports continue to use their current persistence and validation.
 type Resources struct {
 	*Reports
+	gateway    *shared.Gateway
 	store      workspaceresource.Store
 	provider   string
 	workspace  string
@@ -37,8 +40,12 @@ func (r *Resources) Namespaces() []primitive.NamespaceCapabilities {
 		namespace.Kinds = r.Reports.Namespaces()[0].Kinds
 	}
 	for _, kind := range slices.Sorted(maps.Keys(r.validators)) {
+		operations := []string{"list", "get", "create", "update", "archive"}
+		if r.gateway != nil {
+			operations = append(operations, "clone")
+		}
 		namespace.Kinds = append(namespace.Kinds, primitive.KindSupport{
-			Kind: kind, FormatVersions: []int64{1}, Operations: []string{"list", "get", "create", "update", "archive"},
+			Kind: kind, FormatVersions: []int64{1}, Operations: operations,
 		})
 	}
 	return []primitive.NamespaceCapabilities{namespace}
@@ -188,13 +195,13 @@ func (r *Resources) binding(uri identity.ResourceURI, owner, title string, versi
 						if scope != loadedScope {
 							return nil, identity.ErrResourceDenied
 						}
-						return loaded.Data, nil
+						return definitionBytes(loaded), nil
 					}
 					row, err := r.current(ctx, key)
 					if err != nil {
 						return nil, err
 					}
-					return row.Data, nil
+					return definitionBytes(row), nil
 				}},
 				Policy: ownedWorkingPolicy{userReportWorkingPolicy{uri: uri.String(), actor: actor}, scope},
 			}, nil
@@ -269,7 +276,7 @@ func (r *Resources) CreateResource(ctx context.Context, input primitive.CreateRe
 	}
 	hash := workspaceresource.Key("create", input)
 	row := &workspaceresource.Row{Revision: 1, FormatVersion: input.FormatVersion, Title: input.Title, Data: input.Definition}
-	return r.append(ctx, key, row, input.IdempotencyKey, hash)
+	return r.append(ctx, key, row, input.IdempotencyKey, hash, nil)
 }
 
 func (r *Resources) UpdateDraft(ctx context.Context, value string, input primitive.UpdateDraftInput) (*primitive.ResourceResult, error) {
@@ -299,13 +306,17 @@ func (r *Resources) UpdateDraft(ctx context.Context, value string, input primiti
 		input.ExpectedContentFingerprint != "" && input.ExpectedContentFingerprint != row.Fingerprint {
 		return nil, identity.ErrResourceStale
 	}
+	origin, err := sourceOf(row)
+	if err != nil {
+		return nil, err
+	}
 	row.Revision++
 	row.FormatVersion = input.FormatVersion
 	row.Data = input.Definition
 	if input.Title != nil {
 		row.Title = *input.Title
 	}
-	return r.append(ctx, key, row, input.IdempotencyKey, hash)
+	return r.append(ctx, key, row, input.IdempotencyKey, hash, origin)
 }
 
 func (r *Resources) ArchiveResource(ctx context.Context, value string, input primitive.ArchiveResourceInput) (*primitive.ResourceResult, error) {
@@ -330,14 +341,14 @@ func (r *Resources) ArchiveResource(ctx context.Context, value string, input pri
 	row.Revision++
 	row.Archived = 1
 	row.Data = []byte("{}")
-	return r.append(ctx, key, row, input.IdempotencyKey, hash)
+	return r.append(ctx, key, row, input.IdempotencyKey, hash, nil)
 }
 
 func (r *Resources) CloneResource(ctx context.Context, input primitive.CloneResourceInput) (*primitive.ResourceResult, error) {
 	if uri, _ := identity.ParseResourceURI(input.TargetURI); uri.Kind == "report" && r.Reports != nil {
 		return r.Reports.CloneResource(ctx, input)
 	}
-	return nil, errors.ErrUnsupported
+	return r.cloneDefinition(ctx, input)
 }
 
 func (*Resources) StampResource(context.Context, string, primitive.StampResourceInput) (*primitive.ResourceResult, error) {
@@ -347,7 +358,7 @@ func (*Resources) StampResource(context.Context, string, primitive.StampResource
 func (r *Resources) validate(kind string, version int64, data json.RawMessage) error {
 	// The shared MCP provider owns kind-specific payload validation. Apply the
 	// storage bound before expanding the immutable revision row.
-	if version != 1 || len(data) == 0 || len(data) > (1<<24)-1 || r.validators[kind] == nil {
+	if version != 1 || len(data) == 0 || len(data) > (1<<24)-1 || bytes.IndexByte(data, 0) >= 0 || r.validators[kind] == nil {
 		return identity.ErrResource
 	}
 	return nil
@@ -375,12 +386,25 @@ func (r *Resources) replay(ctx context.Context, key target, request, hash string
 	return receipt(row, true), nil
 }
 
-func (r *Resources) append(ctx context.Context, key target, row *workspaceresource.Row, request, hash string) (*primitive.ResourceResult, error) {
+func (r *Resources) append(ctx context.Context, key target, row *workspaceresource.Row, request, hash string, origin *DefinitionSource) (*primitive.ResourceResult, error) {
 	if len(request) > 512 {
 		return nil, identity.ErrResource
 	}
 	row.ResourceUri, row.ResourceKey = key.String(), key.Key
 	row.Fingerprint = identity.ContentFingerprint(row.Data)
+	if origin != nil {
+		meta, err := json.Marshal(origin)
+		if err != nil {
+			return nil, err
+		}
+		data := make([]byte, 0, len(row.Data)+1+len(meta))
+		data = append(data, row.Data...)
+		data = append(data, 0)
+		row.Data = append(data, meta...)
+	}
+	if len(row.Data) > (1<<24)-1 {
+		return nil, identity.ErrResource
+	}
 	row.RequestKey, row.RequestHash = nil, hash
 	if request != "" {
 		requestKey := workspaceresource.Key(request)

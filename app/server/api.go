@@ -29,6 +29,7 @@ import (
 	svcauth "github.com/viant/agently-core/service/auth"
 	audit "github.com/viant/agently-core/service/conversationaudit"
 	resourcesvc "github.com/viant/agently-core/service/resource"
+	userprovider "github.com/viant/agently-core/service/resource/provider/user"
 	svcscheduler "github.com/viant/agently-core/service/scheduler"
 	"github.com/viant/agently-core/service/ui/permittedview"
 	windowloader "github.com/viant/agently-core/service/ui/window"
@@ -102,11 +103,30 @@ func NewAPIHandler(ctx context.Context, opts APIOptions) (http.Handler, error) {
 			}
 			return &receipt, nil
 		}
+		personal := opts.Runtime.PersonalResources
+		if personal != nil {
+			workspaceTools.Definitions = &userprovider.DefinitionTools{Resources: personal, Preferences: opts.AuthRuntime.WorkspacePreferences}
+		}
 		if opts.Runtime.Reporting != nil {
-			if err := opts.AuthRuntime.SetWorkspaceDefaultVerifier(opts.Runtime.Reporting.ValidatePersonalDefault); err != nil {
+			opts.Runtime.Reporting.SetPersonalWorkspacePreferences(opts.AuthRuntime.WorkspacePreferences)
+		}
+		if opts.Runtime.Reporting != nil || personal != nil {
+			verify := func(ctx context.Context, entry svcauth.WorkspaceResourceDefault) error {
+				target, err := identity.ParseResourceURI(entry.TargetURI)
+				if err != nil {
+					return err
+				}
+				if target.Kind == "report" && opts.Runtime.Reporting != nil {
+					return opts.Runtime.Reporting.ValidatePersonalDefault(ctx, entry)
+				}
+				if personal == nil {
+					return identity.ErrResourceDenied
+				}
+				return personal.ValidatePersonalDefault(ctx, entry)
+			}
+			if err := opts.AuthRuntime.SetWorkspaceDefaultVerifier(verify); err != nil {
 				return nil, err
 			}
-			opts.Runtime.Reporting.SetPersonalWorkspacePreferences(opts.AuthRuntime.WorkspacePreferences)
 		}
 		if err := tool.AddInternalService(opts.Runtime.Registry, workspaceTools); err != nil {
 			return nil, err

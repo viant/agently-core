@@ -425,18 +425,9 @@ func (s *Service) preferredPersonalReport(ctx context.Context, input *GetReportI
 	if err != nil {
 		return nil, true, err
 	}
-	if preferences == nil {
-		return nil, false, nil
-	}
-	var selected *authsvc.WorkspaceReportDefault
-	for _, entry := range preferences.Defaults {
-		if entry.SourceURI == requested {
-			if selected != nil {
-				return nil, true, ErrPersonalDefaultAmbiguous
-			}
-			copy := entry
-			selected = &copy
-		}
+	selected, ambiguous := preferences.PreferredResource(requested, "")
+	if ambiguous {
+		return nil, true, ErrPersonalDefaultAmbiguous
 	}
 	if selected == nil {
 		return nil, false, nil

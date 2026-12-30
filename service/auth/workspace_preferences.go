@@ -181,8 +181,8 @@ func (p *WorkspacePreferences) validate() error {
 		source, e1 := identity.ParseResourceURI(entry.SourceURI)
 		target, e2 := identity.ParseResourceURI(entry.TargetURI)
 		key := entry.SourceProvider + "\x00" + entry.SourceURI
-		if !workspaceText(entry.SourceProvider, 512) || e1 != nil || e2 != nil || source.Kind != "report" || target.Kind != "report" || target.Namespace != "users" || seenDefaults[key] {
-			return fmt.Errorf("invalid or duplicate personal report default")
+		if !workspaceText(entry.SourceProvider, 512) || e1 != nil || e2 != nil || source.Kind != target.Kind || target.Namespace != "users" || seenDefaults[key] {
+			return fmt.Errorf("invalid or duplicate personal resource default")
 		}
 		seenDefaults[key] = true
 	}
@@ -248,9 +248,30 @@ func decodeWorkspaceParameters(raw json.RawMessage, out *any) error {
 	return nil
 }
 
+// WorkspaceResourceDefault reuses the original report preference wire type.
+type WorkspaceResourceDefault = WorkspaceReportDefault
+
 // WorkspaceReportDefault is an explicit preference, never an authorization grant.
 type WorkspaceReportDefault struct {
 	SourceProvider string `json:"sourceProvider"`
 	SourceURI      string `json:"sourceUri"`
 	TargetURI      string `json:"targetUri"`
+}
+
+// PreferredResource returns a single saved choice for an unpinned request.
+// A URI published by multiple providers needs an explicit provider to disambiguate.
+func (p *WorkspacePreferences) PreferredResource(uri, provider string) (selected *WorkspaceResourceDefault, ambiguous bool) {
+	if p == nil {
+		return nil, false
+	}
+	for _, entry := range p.Defaults {
+		if entry.SourceURI != uri || (provider != "" && entry.SourceProvider != provider) {
+			continue
+		}
+		if selected != nil {
+			return nil, true
+		}
+		selected = &entry
+	}
+	return selected, false
 }

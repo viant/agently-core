@@ -73,7 +73,7 @@ func applyWorkspaceMutationWithChange(existing any, mutation *WorkspaceMutation,
 	switch mutation.Action {
 	case "set_default", "clear_default":
 		if mutation.Default == nil {
-			return nil, fmt.Errorf("report default reference required")
+			return nil, fmt.Errorf("resource default reference required")
 		}
 		previous := candidate.Defaults
 		candidate.Defaults = nil

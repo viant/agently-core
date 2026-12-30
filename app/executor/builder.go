@@ -55,6 +55,7 @@ import (
 	reportingsvc "github.com/viant/agently-core/service/reporting"
 	reportingrunsvc "github.com/viant/agently-core/service/reportingrun"
 	resourcesvc "github.com/viant/agently-core/service/resource"
+	userprovider "github.com/viant/agently-core/service/resource/provider/user"
 	skillsvc "github.com/viant/agently-core/service/skill"
 	"github.com/viant/agently-core/service/ui/permittedview"
 	"github.com/viant/agently-core/workspace"
@@ -94,6 +95,7 @@ type Runtime struct {
 	ComponentDispatcher       windowprotocol.ComponentDispatcher
 	ComponentAuthority        policy.AuthoritySnapshotResolver
 	PrimitiveProviders        *resourcesvc.Gateway
+	PersonalResources         *userprovider.Resources
 	PrimitiveWindows          *resourcesvc.CompositeWindowCatalog
 	LocalPrimitiveProvider    *resourcesvc.LocalProvider
 	NativeHostDocuments       *resourcesvc.HostDocuments

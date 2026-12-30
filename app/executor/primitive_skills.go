@@ -422,8 +422,18 @@ func (d *primitiveSkillDelivery) personalSkillPackage(ctx context.Context, key s
 	if err != nil {
 		return nil, err
 	}
-	entry := strings.TrimSuffix(key, "/SKILL.md") + "/SKILL.md"
-	return compileNativeSkill(ctx, entry, got.Definition)
+	// Personal copy IDs stay stable across edits. The package manifest still
+	// requires the final directory to match the authored skill name.
+	front, err := skillformat.Frontmatter(got.Definition.Document)
+	if err != nil {
+		return nil, err
+	}
+	name, _ := front["name"].(string)
+	root := strings.TrimSuffix(key, "/SKILL.md")
+	if !strings.HasSuffix(root, "/"+name) {
+		root += "/" + url.PathEscape(name)
+	}
+	return compileNativeSkill(ctx, root+"/SKILL.md", got.Definition)
 }
 
 func readCompiledSkill(ctx context.Context, compiled *skillformat.Static, uri string) (*schema.ReadResourceResult, error) {
