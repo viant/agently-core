@@ -28,7 +28,7 @@ type DefinitionRequest struct {
 	URI                 string          `json:"uri,omitempty" description:"Source URI for get, resolve or copy. Personal URI for update, reset or archive."`
 	Provider            string          `json:"provider,omitempty" description:"Source provider from discovery, if needed to disambiguate."`
 	Title               *string         `json:"title,omitempty"`
-	Definition          json.RawMessage `json:"definition,omitempty" description:"Complete definition for create or update. Preserve files and references. Edit the profile for a playbook."`
+	Definition          json.RawMessage `json:"definition,omitempty" description:"Complete JSON definition for create or update, as an object or its JSON string. Preserve files and references. Edit the profile for a playbook."`
 	ExpectedRevision    int64           `json:"expectedRevision,omitempty" description:"Current personal draft revision for update, archive or reset."`
 	ExpectedFingerprint string          `json:"expectedFingerprint,omitempty" description:"Source fingerprint for copy, current fingerprint for update."`
 	Latest              bool            `json:"latest,omitempty" description:"Reset to the latest authorized source instead of the recorded original."`
@@ -102,6 +102,20 @@ func (s *DefinitionTools) manage(ctx context.Context, in *DefinitionRequest, out
 		out.Resource, err = r.ResetDefinition(ctx, in.URI, in.ExpectedRevision, in.Latest, in.IdempotencyKey)
 		return err
 	}
+	// The model tool schema advertises RawMessage as a string. Native
+	// callers send an object. Unwrap the transport string once, leaving
+	// validation, fingerprinting and replay to the owning writer.
+	definition := in.Definition
+	if (in.Action == "create" || in.Action == "update") && len(definition) > 0 && definition[0] == '"' {
+		var text string
+		if err := json.Unmarshal(definition, &text); err != nil {
+			return fmt.Errorf("decode personal definition: %w", err)
+		}
+		definition = json.RawMessage(text)
+		if !json.Valid(definition) {
+			return fmt.Errorf("definition must contain valid JSON: %w", identity.ErrResource)
+		}
+	}
 	writer, err := shared.NewAuthoring(r.gateway, r.provider)
 	if err != nil {
 		return err
@@ -128,14 +142,14 @@ func (s *DefinitionTools) manage(ctx context.Context, in *DefinitionRequest, out
 		} else {
 			out.Resource, err = writer.CreateResource(ctx, primitive.CreateResourceInput{
 				URI: target.String(), FormatVersion: 1, Title: title,
-				Definition: in.Definition, IdempotencyKey: in.IdempotencyKey,
+				Definition: definition, IdempotencyKey: in.IdempotencyKey,
 			})
 		}
 		return err
 	case "update":
 		out.Resource, err = writer.UpdateDraft(ctx, in.URI, primitive.UpdateDraftInput{
 			ExpectedDraftRevision: in.ExpectedRevision, ExpectedContentFingerprint: in.ExpectedFingerprint,
-			Title: in.Title, FormatVersion: 1, Definition: in.Definition, IdempotencyKey: in.IdempotencyKey,
+			Title: in.Title, FormatVersion: 1, Definition: definition, IdempotencyKey: in.IdempotencyKey,
 		})
 	case "archive":
 		out.Resource, err = writer.ArchiveResource(ctx, in.URI, primitive.ArchiveResourceInput{ExpectedHeadRevision: in.ExpectedRevision, IdempotencyKey: in.IdempotencyKey})

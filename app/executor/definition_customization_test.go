@@ -200,4 +200,19 @@ func TestWorkspaceDefinitionCustomization(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, latest.Source.URI, call(map[string]any{"action": "resolve", "uri": latest.Source.URI}).Resource.URI)
 	}
+
+	// Model callers may send a JSON string per the generated tool schema.
+	// Native object retries must reach the same writer and replay receipt.
+	create := map[string]any{"action": "create", "kind": "playbook", "title": "My author", "definition": string(publisher.definitions["playbook"]), "idempotencyKey": "create-author"}
+	created := call(create)
+	require.NotNil(t, created.Resource)
+	create["definition"] = publisher.definitions["playbook"]
+	require.True(t, call(create).Resource.Replay)
+	editBook := map[string]any{"action": "update", "uri": created.Resource.URI, "definition": `{"schemaVersion":1,"profile":{"id":"review","instructions":"Updated"}}`, "expectedRevision": 1, "idempotencyKey": "update-author"}
+	require.EqualValues(t, 2, call(editBook).Resource.DraftRevision)
+	require.JSONEq(t, editBook["definition"].(string), string(call(map[string]any{"action": "get", "uri": created.Resource.URI}).Definition))
+	create["definition"] = "{"
+	create["idempotencyKey"] = "invalid-json"
+	_, err = rt.Registry.Execute(alice, "my_workspace:resource", create)
+	require.ErrorIs(t, err, identity.ErrResource)
 }
