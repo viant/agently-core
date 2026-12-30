@@ -4,14 +4,7 @@ package read
 
 // Resource is generated canonical view metadata for reader.
 type Resource struct {
-	Data          []byte  `sqlx:"data,required=true" json:"data"`
-	Archived      int64   `sqlx:"archived" json:"archived"`
-	Revision      int64   `sqlx:"revision" json:"revision"`
-	FormatVersion int64   `sqlx:"format_version" json:"formatVersion"`
-	ResourceUri   string  `sqlx:"resource_uri" json:"resourceUri"`
-	ResourceKey   string  `sqlx:"resource_key" json:"resourceKey"`
-	Title         string  `sqlx:"title" json:"title"`
-	Fingerprint   string  `sqlx:"fingerprint" json:"fingerprint"`
-	RequestHash   string  `sqlx:"request_hash" json:"requestHash"`
-	RequestKey    *string `sqlx:"request_key" json:"requestKey"`
+	Name     string `sqlx:"name,required=true,primaryKey=true" json:"name"`
+	Metadata []byte `sqlx:"metadata" json:"metadata"`
+	Data     []byte `sqlx:"data" json:"data"`
 }

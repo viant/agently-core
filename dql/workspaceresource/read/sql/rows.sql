@@ -1,31 +1,34 @@
-SELECT p.resource_uri, p.resource_key, p.revision, p.format_version, p.title,
-       p.archived, p.fingerprint, p.request_key, p.request_hash,
+SELECT p.name, COALESCE(p.data, '') AS metadata,
 #if($MetadataOnly)
        '' AS data
 #else
-       p.data
+       b.data AS data
 #end
 FROM workspace_resources p
-WHERE p.resource_scope = $Scope AND p.kind = $Kind
-#if($ByKey)
-  AND p.resource_key = $ResourceKey
-#end
-#if($ByRevision)
-  AND p.revision = $Revision
+#if(!$MetadataOnly)
+JOIN workspace_resources b ON b.kind = $BodyKind AND b.name = p.name
 #end
 #if($ByRequest)
-  AND p.request_key = $RequestKey
+JOIN workspace_resources q ON q.kind = $RequestKind AND q.name = $RequestName
+#if($BinaryReceipt)
+    AND p.name = q.data
+#else
+    AND p.name = CAST(q.data AS CHAR)
 #end
-#if($HeadOnly)
-  AND NOT EXISTS (
-    SELECT 1 FROM workspace_resources newer
-    WHERE newer.resource_scope = p.resource_scope AND newer.kind = p.kind
-      AND newer.resource_key = p.resource_key AND newer.revision > p.revision
+#end
+WHERE p.kind = $Kind
+#if($ByRevision)
+  AND p.name = $ExactName
+#end
+#if($List)
+  AND p.name > $After
+  AND p.name IN (
+    SELECT MAX(m.name) FROM workspace_resources m
+    WHERE m.kind = $Kind AND m.name > $After
+    GROUP BY SUBSTR(m.name, 1, 64)
   )
+  AND JSON_EXTRACT(CAST(p.data AS CHAR), '$.archived') = 0
 #end
-#if($MetadataOnly)
-  AND p.archived = 0
-#end
-#if($HasAfter)
-  AND p.resource_key > $After
+#if($Before)
+  AND p.name > $After AND p.name < $Before
 #end

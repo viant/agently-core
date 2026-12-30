@@ -2,17 +2,6 @@
 
 package read
 
-func (input *Input) SetScope(value string) {
-	if input == nil {
-		return
-	}
-	input.Scope = value
-	if input.Has == nil {
-		input.Has = &InputHas{}
-	}
-	input.Has.Scope = true
-}
-
 func (input *Input) SetKind(value string) {
 	if input == nil {
 		return
@@ -24,37 +13,81 @@ func (input *Input) SetKind(value string) {
 	input.Has.Kind = true
 }
 
-func (input *Input) SetResourceKey(value string) {
+func (input *Input) SetBodyKind(value string) {
 	if input == nil {
 		return
 	}
-	input.ResourceKey = value
+	input.BodyKind = value
 	if input.Has == nil {
 		input.Has = &InputHas{}
 	}
-	input.Has.ResourceKey = true
+	input.Has.BodyKind = true
 }
 
-func (input *Input) SetByKey(value bool) {
+func (input *Input) SetRequestKind(value string) {
 	if input == nil {
 		return
 	}
-	input.ByKey = value
+	input.RequestKind = value
 	if input.Has == nil {
 		input.Has = &InputHas{}
 	}
-	input.Has.ByKey = true
+	input.Has.RequestKind = true
 }
 
-func (input *Input) SetByRevision(value bool) {
+func (input *Input) SetRequestName(value string) {
 	if input == nil {
 		return
 	}
-	input.ByRevision = value
+	input.RequestName = value
 	if input.Has == nil {
 		input.Has = &InputHas{}
 	}
-	input.Has.ByRevision = true
+	input.Has.RequestName = true
+}
+
+func (input *Input) SetExactName(value string) {
+	if input == nil {
+		return
+	}
+	input.ExactName = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.ExactName = true
+}
+
+func (input *Input) SetAfter(value string) {
+	if input == nil {
+		return
+	}
+	input.After = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.After = true
+}
+
+func (input *Input) SetBefore(value string) {
+	if input == nil {
+		return
+	}
+	input.Before = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.Before = true
+}
+
+func (input *Input) SetBinaryReceipt(value bool) {
+	if input == nil {
+		return
+	}
+	input.BinaryReceipt = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.BinaryReceipt = true
 }
 
 func (input *Input) SetByRequest(value bool) {
@@ -68,59 +101,26 @@ func (input *Input) SetByRequest(value bool) {
 	input.Has.ByRequest = true
 }
 
-func (input *Input) SetHeadOnly(value bool) {
+func (input *Input) SetByRevision(value bool) {
 	if input == nil {
 		return
 	}
-	input.HeadOnly = value
+	input.ByRevision = value
 	if input.Has == nil {
 		input.Has = &InputHas{}
 	}
-	input.Has.HeadOnly = true
+	input.Has.ByRevision = true
 }
 
-func (input *Input) SetHasAfter(value bool) {
+func (input *Input) SetList(value bool) {
 	if input == nil {
 		return
 	}
-	input.HasAfter = value
+	input.List = value
 	if input.Has == nil {
 		input.Has = &InputHas{}
 	}
-	input.Has.HasAfter = true
-}
-
-func (input *Input) SetRevision(value int64) {
-	if input == nil {
-		return
-	}
-	input.Revision = value
-	if input.Has == nil {
-		input.Has = &InputHas{}
-	}
-	input.Has.Revision = true
-}
-
-func (input *Input) SetRequestKey(value string) {
-	if input == nil {
-		return
-	}
-	input.RequestKey = value
-	if input.Has == nil {
-		input.Has = &InputHas{}
-	}
-	input.Has.RequestKey = true
-}
-
-func (input *Input) SetAfter(value string) {
-	if input == nil {
-		return
-	}
-	input.After = value
-	if input.Has == nil {
-		input.Has = &InputHas{}
-	}
-	input.Has.After = true
+	input.Has.List = true
 }
 
 func (input *Input) SetMetadataOnly(value bool) {

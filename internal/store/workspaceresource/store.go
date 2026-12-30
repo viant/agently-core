@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	read "github.com/viant/agently-core/internal/datly/workspaceresource/read"
 	write "github.com/viant/agently-core/internal/datly/workspaceresource/write"
@@ -19,7 +20,20 @@ import (
 
 var ErrConflict = errors.New("workspace resource revision already exists")
 
-type Row = read.Resource
+// Row is the provider contract. Data holds the exact definition and its
+// optional source snapshot. Catalog pages only decode the compact metadata.
+type Row struct {
+	Data          []byte  `json:"-"`
+	ResourceUri   string  `json:"uri"`
+	ResourceKey   string  `json:"key"`
+	Revision      int64   `json:"revision"`
+	FormatVersion int64   `json:"formatVersion"`
+	Title         string  `json:"title"`
+	Archived      int64   `json:"archived"`
+	Fingerprint   string  `json:"fingerprint"`
+	RequestKey    *string `json:"requestKey,omitempty"`
+	RequestHash   string  `json:"requestHash"`
+}
 
 type Store struct {
 	Invoker exec.ComponentInvoker
@@ -50,39 +64,72 @@ func (s Store) read(ctx context.Context, input *read.Input) ([]*Row, error) {
 	if !ok || output == nil {
 		return nil, fmt.Errorf("workspace resource reader returned %T", result)
 	}
-	return output.Data, nil
+	rows := make([]*Row, 0, len(output.Data))
+	for _, record := range output.Data {
+		row := &Row{Data: record.Data}
+		if err := json.Unmarshal(record.Metadata, row); err != nil {
+			return nil, fmt.Errorf("decode workspace resource metadata: %w", err)
+		}
+		if revisionName(row.ResourceKey, row.Revision) != record.Name {
+			return nil, fmt.Errorf("workspace resource revision identity mismatch")
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// Separate kind prefixes keep each owner and type in one indexed range.
+// Fixed-width positive revision numbers sort in numeric order on both engines.
+func prefix(scope, kind string) string               { return "personal:v1:" + kind + ":" + scope + ":" }
+func revisionName(key string, revision int64) string { return fmt.Sprintf("%s%019d", key, revision) }
+
+func query(scope, kind string, limit int) *read.Input {
+	base := prefix(scope, kind)
+	input := &read.Input{}
+	input.SetKind(base + "meta")
+	input.SetBodyKind(base + "body")
+	input.SetLimit(limit)
+	return input
 }
 
 func (s Store) Get(ctx context.Context, scope, kind, key string, revision int64, requestKey string) (*Row, error) {
-	input := exactInput(scope, kind, key)
+	input := query(scope, kind, 1)
 	switch {
 	case revision > 0:
-		input.SetRevision(revision)
+		input.SetExactName(revisionName(key, revision))
 		input.SetByRevision(true)
 	case requestKey != "":
-		input.SetRequestKey(requestKey)
+		input.SetRequestKind(prefix(scope, kind) + "request")
+		input.SetRequestName(key + requestKey)
 		input.SetByRequest(true)
+		// MySQL compares our ASCII key with the binary receipt directly.
+		// A CHAR cast would inherit the client collation instead of the table's.
+		if driver, ok := s.Invoker.(interface {
+			ConfiguredDriver(context.Context, string) (string, error)
+		}); ok {
+			name, err := driver.ConfiguredDriver(ctx, "agently")
+			if err != nil {
+				return nil, fmt.Errorf("workspace resource connector: %w", err)
+			}
+			input.SetBinaryReceipt(strings.EqualFold(name, "mysql"))
+		}
 	default:
-		input.SetHeadOnly(true)
+		latest(input, key)
 	}
 	return s.one(ctx, input)
 }
 
-func (s Store) HeadMetadata(ctx context.Context, scope, kind, key string) (*Row, error) {
-	input := exactInput(scope, kind, key)
-	input.SetHeadOnly(true)
-	input.SetMetadataOnly(true)
-	return s.one(ctx, input)
+func latest(input *read.Input, key string) {
+	input.SetAfter(key)
+	input.SetBefore(key + "z")
+	input.SetOrderBy("name DESC")
 }
 
-func exactInput(scope, kind, key string) *read.Input {
-	input := &read.Input{}
-	input.SetScope(scope)
-	input.SetKind(kind)
-	input.SetResourceKey(key)
-	input.SetByKey(true)
-	input.SetLimit(1)
-	return input
+func (s Store) HeadMetadata(ctx context.Context, scope, kind, key string) (*Row, error) {
+	input := query(scope, kind, 1)
+	latest(input, key)
+	input.SetMetadataOnly(true)
+	return s.one(ctx, input)
 }
 
 func (s Store) one(ctx context.Context, input *read.Input) (*Row, error) {
@@ -94,38 +141,40 @@ func (s Store) one(ctx context.Context, input *read.Input) (*Row, error) {
 }
 
 func (s Store) List(ctx context.Context, scope, kind, after string, limit int) ([]*Row, error) {
-	input := &read.Input{}
-	input.SetScope(scope)
-	input.SetKind(kind)
-	input.SetHeadOnly(true)
+	input := query(scope, kind, limit)
+	input.SetList(true)
 	input.SetMetadataOnly(true)
-	input.SetLimit(limit)
-	input.SetOrderBy("resource_key")
+	input.SetOrderBy("name")
 	if after != "" {
-		input.SetAfter(after)
-		input.SetHasAfter(true)
+		after += "z"
 	}
+	input.SetAfter(after)
 	return s.read(ctx, input)
 }
 
-func (s Store) Append(ctx context.Context, scope, kind string, row *Row) error {
+func entry(kind, name string, data []byte) *write.ResourceRevision {
 	record := &write.ResourceRevision{}
-	name := Key(scope, kind, row.ResourceKey, row.Revision)
 	record.SetKind(&kind)
 	record.SetName(&name)
-	record.SetResourceScope(scope)
-	record.SetResourceKey(row.ResourceKey)
-	record.SetResourceUri(row.ResourceUri)
-	record.SetRevision(row.Revision)
-	record.SetFormatVersion(row.FormatVersion)
-	record.SetTitle(row.Title)
-	record.SetData(row.Data)
-	record.SetArchived(row.Archived)
-	record.SetFingerprint(row.Fingerprint)
-	record.SetRequestKey(row.RequestKey)
-	record.SetRequestHash(row.RequestHash)
+	record.SetData(data)
+	return record
+}
+
+// One native insert batch reserves both the revision and the optional
+// request receipt. A collision on either key must roll back the whole write.
+func (s Store) Append(ctx context.Context, scope, kind string, row *Row) error {
+	metadata, err := json.Marshal(row)
+	if err != nil {
+		return fmt.Errorf("encode workspace resource metadata: %w", err)
+	}
+	base := prefix(scope, kind)
+	name := revisionName(row.ResourceKey, row.Revision)
+	rows := []*write.ResourceRevision{entry(base+"meta", name, metadata), entry(base+"body", name, row.Data)}
+	if row.RequestKey != nil {
+		rows = append(rows, entry(base+"request", row.ResourceKey+*row.RequestKey, []byte(name)))
+	}
 	input := &write.Input{}
-	input.SetRows([]*write.ResourceRevision{record})
+	input.SetRows(rows)
 	value, err := s.Invoker.InvokeComponent(ctx, exec.ComponentRequest{Target: writerTarget, Input: input})
 	if errx.IsDuplicateKey(err) {
 		return errors.Join(ErrConflict, err)

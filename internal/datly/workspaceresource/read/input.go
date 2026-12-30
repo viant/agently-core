@@ -4,36 +4,36 @@ package read
 
 // Input is the generated input scaffold for reader.
 type Input struct {
-	Scope        string    `parameter:"Scope,kind=query,in=scope,dataType=string,required=true"`
-	Kind         string    `parameter:"Kind,kind=query,in=kind,dataType=string,required=true"`
-	ResourceKey  string    `parameter:"ResourceKey,kind=query,in=resourceKey,dataType=string,required=false"`
-	ByKey        bool      `parameter:"ByKey,kind=query,in=byKey,dataType=bool,required=false"`
-	ByRevision   bool      `parameter:"ByRevision,kind=query,in=byRevision,dataType=bool,required=false"`
-	ByRequest    bool      `parameter:"ByRequest,kind=query,in=byRequest,dataType=bool,required=false"`
-	HeadOnly     bool      `parameter:"HeadOnly,kind=query,in=headOnly,dataType=bool,required=false"`
-	HasAfter     bool      `parameter:"HasAfter,kind=query,in=hasAfter,dataType=bool,required=false"`
-	Revision     int64     `parameter:"Revision,kind=query,in=revision,dataType=int64,required=false"`
-	RequestKey   string    `parameter:"RequestKey,kind=query,in=requestKey,dataType=string,required=false"`
-	After        string    `parameter:"After,kind=query,in=after,dataType=string,required=false"`
-	MetadataOnly bool      `parameter:"MetadataOnly,kind=query,in=metadataOnly,dataType=bool,required=false"`
-	Limit        int       `parameter:"Limit,kind=query,in=limit,dataType=int,required=true,cacheable=false" querySelector:"view=reader,property=limit"`
-	OrderBy      string    `parameter:"OrderBy,kind=query,in=orderBy,dataType=string,required=false,cacheable=false" querySelector:"view=reader,property=orderBy"`
-	Has          *InputHas `setMarker:"true" typeName:"InputHas" json:"-" sqlx:"-"`
+	Kind          string    `parameter:"Kind,kind=query,in=kind,dataType=string,required=true"`
+	BodyKind      string    `parameter:"BodyKind,kind=query,in=bodyKind,dataType=string,required=true"`
+	RequestKind   string    `parameter:"RequestKind,kind=query,in=requestKind,dataType=string,required=false"`
+	RequestName   string    `parameter:"RequestName,kind=query,in=requestName,dataType=string,required=false"`
+	ExactName     string    `parameter:"ExactName,kind=query,in=exactName,dataType=string,required=false"`
+	After         string    `parameter:"After,kind=query,in=after,dataType=string,required=false"`
+	Before        string    `parameter:"Before,kind=query,in=before,dataType=string,required=false"`
+	BinaryReceipt bool      `parameter:"BinaryReceipt,kind=query,in=binaryReceipt,dataType=bool,required=false"`
+	ByRequest     bool      `parameter:"ByRequest,kind=query,in=byRequest,dataType=bool,required=false"`
+	ByRevision    bool      `parameter:"ByRevision,kind=query,in=byRevision,dataType=bool,required=false"`
+	List          bool      `parameter:"List,kind=query,in=list,dataType=bool,required=false"`
+	MetadataOnly  bool      `parameter:"MetadataOnly,kind=query,in=metadataOnly,dataType=bool,required=false"`
+	Limit         int       `parameter:"Limit,kind=query,in=limit,dataType=int,required=true,cacheable=false" querySelector:"view=reader,property=limit"`
+	OrderBy       string    `parameter:"OrderBy,kind=query,in=orderBy,dataType=string,required=false,cacheable=false" querySelector:"view=reader,property=orderBy"`
+	Has           *InputHas `setMarker:"true" typeName:"InputHas" json:"-" sqlx:"-"`
 }
 
 type InputHas struct {
-	Scope        bool
-	Kind         bool
-	ResourceKey  bool
-	ByKey        bool
-	ByRevision   bool
-	ByRequest    bool
-	HeadOnly     bool
-	HasAfter     bool
-	Revision     bool
-	RequestKey   bool
-	After        bool
-	MetadataOnly bool
-	Limit        bool
-	OrderBy      bool
+	Kind          bool
+	BodyKind      bool
+	RequestKind   bool
+	RequestName   bool
+	ExactName     bool
+	After         bool
+	Before        bool
+	BinaryReceipt bool
+	ByRequest     bool
+	ByRevision    bool
+	List          bool
+	MetadataOnly  bool
+	Limit         bool
+	OrderBy       bool
 }

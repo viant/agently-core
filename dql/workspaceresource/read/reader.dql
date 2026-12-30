@@ -7,27 +7,23 @@
 #setting($_ = $output_type('Output'))
 #setting($_ = $case_format('lc'))
 
-#define($_ = $Scope<string>(query/scope).Required())
 #define($_ = $Kind<string>(query/kind).Required())
-#define($_ = $ResourceKey<string>(query/resourceKey).Optional())
-#define($_ = $ByKey<bool>(query/byKey).Optional())
-#define($_ = $ByRevision<bool>(query/byRevision).Optional())
-#define($_ = $ByRequest<bool>(query/byRequest).Optional())
-#define($_ = $HeadOnly<bool>(query/headOnly).Optional())
-#define($_ = $HasAfter<bool>(query/hasAfter).Optional())
-#define($_ = $Revision<int64>(query/revision).Optional())
-#define($_ = $RequestKey<string>(query/requestKey).Optional())
+#define($_ = $BodyKind<string>(query/bodyKind).Required())
+#define($_ = $RequestKind<string>(query/requestKind).Optional())
+#define($_ = $RequestName<string>(query/requestName).Optional())
+#define($_ = $ExactName<string>(query/exactName).Optional())
 #define($_ = $After<string>(query/after).Optional())
+#define($_ = $Before<string>(query/before).Optional())
+#define($_ = $BinaryReceipt<bool>(query/binaryReceipt).Optional())
+#define($_ = $ByRequest<bool>(query/byRequest).Optional())
+#define($_ = $ByRevision<bool>(query/byRevision).Optional())
+#define($_ = $List<bool>(query/list).Optional())
 #define($_ = $MetadataOnly<bool>(query/metadataOnly).Optional())
 #define($_ = $Limit<int>(query/limit).Required().QuerySelector('reader'))
 #define($_ = $OrderBy<string>(query/orderBy).Optional().QuerySelector('reader'))
 #define($_ = $Data<[]*Resource>(output/view))
 
 SELECT r.*, type(r,'Resource'),
-       set_limit(r, 101), allowed_order_by_columns(r,'resource_key'),
-       CAST(r.data AS []byte), CAST(r.archived AS int64),
-       CAST(r.revision AS int64), CAST(r.format_version AS int64),
-       CAST(r.resource_uri AS string), CAST(r.resource_key AS string),
-       CAST(r.title AS string), CAST(r.fingerprint AS string),
-       CAST(r.request_hash AS string), CAST(r.request_key AS *string)
+       set_limit(r, 101), allowed_order_by_columns(r,'name'),
+       CAST(r.name AS string), CAST(r.metadata AS []byte), CAST(r.data AS []byte)
 FROM (${embed:sql/rows.sql}) r

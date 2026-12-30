@@ -13,10 +13,5 @@
 SELECT r.*, type(r,'ResourceRevision'),
        tag(r.kind,'sqlx:"kind,primaryKey=true,required=true"'),
        tag(r.name,'sqlx:"name,primaryKey=true,required=true"'),
-       CAST(r.data AS []byte), CAST(r.archived AS int64),
-       CAST(r.revision AS int64), CAST(r.format_version AS int64),
-       CAST(r.resource_scope AS string), CAST(r.resource_uri AS string),
-       CAST(r.resource_key AS string), CAST(r.title AS string),
-       CAST(r.fingerprint AS string), CAST(r.request_hash AS string),
-       CAST(r.request_key AS *string)
+       CAST(r.data AS []byte)
 FROM (${embed:sql/rows.sql}) r

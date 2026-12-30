@@ -1,3 +1,2 @@
-SELECT kind, name, data, resource_scope, resource_key, resource_uri, revision,
-       format_version, title, archived, fingerprint, request_key, request_hash
+SELECT kind, name, data
 FROM workspace_resources
