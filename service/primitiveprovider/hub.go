@@ -48,6 +48,7 @@ type Hub struct {
 }
 
 type commandOwner struct {
+	receiver            *client
 	namespace, clientID string
 	deadline            time.Time
 	done                <-chan struct{}
@@ -565,8 +566,12 @@ func (h *Hub) deliverResponseFor(owner *commandOwner, resp *rpcResponse) bool {
 		return false
 	}
 	h.pendingMu.Lock()
+	expected, ok := h.pendingOwners[resp.ID]
+	if expected.receiver != nil && (owner == nil || owner.receiver != expected.receiver) {
+		h.pendingMu.Unlock()
+		return false
+	}
 	if owner != nil {
-		expected, ok := h.pendingOwners[resp.ID]
 		if !ok || owner.namespace != expected.namespace || owner.clientID != expected.clientID || !expected.current() {
 			h.pendingMu.Unlock()
 			return false
@@ -607,6 +612,13 @@ func (h *Hub) Call(ctx context.Context, ns, clientID string, method string, para
 	}
 	h.mu.RUnlock()
 
+	var receiver *client
+	if b, ok := ctx.Value(publishedCommandKey{}).(*publishedBinding); ok {
+		receiver = b.session.receiver
+		if c != receiver || c == nil {
+			return nil, errors.New("UI receiver changed")
+		}
+	}
 	if h.ns.Resolver != nil {
 		callerIdentity, err := h.ns.Identity(ctx)
 		if err != nil || callerIdentity.Namespace != ns {
@@ -646,7 +658,7 @@ func (h *Hub) Call(ctx context.Context, ns, clientID string, method string, para
 	h.pendingMu.Lock()
 	h.pending[id] = ch
 	deadline, _ := ctx.Deadline()
-	h.pendingOwners[id] = commandOwner{namespace: ns, clientID: clientID, deadline: deadline, done: ctx.Done()}
+	h.pendingOwners[id] = commandOwner{receiver: receiver, namespace: ns, clientID: clientID, deadline: deadline, done: ctx.Done()}
 	h.pendingMu.Unlock()
 
 	req := rpcRequest{ID: id, Method: method, Params: params}
@@ -794,12 +806,12 @@ func (owner commandOwner) current() bool {
 	}
 	return true
 }
-func (h *Hub) commandCurrent(ns, clientID, id string) bool {
+func (h *Hub) commandCurrent(ns, clientID, id string, session *httpSessionInfo) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
 	owner, ok := h.pendingOwners[id]
 	if !ok {
 		return h.ns.Resolver == nil && !h.requireToken
 	}
-	return owner.namespace == ns && owner.clientID == clientID && owner.current()
+	return owner.namespace == ns && owner.clientID == clientID && (owner.receiver == nil || session != nil && owner.receiver == session.receiver) && owner.current()
 }

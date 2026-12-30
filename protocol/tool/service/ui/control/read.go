@@ -103,7 +103,7 @@ func (s *Service) readControls(ctx context.Context, input ReadTarget, controlID 
 	if client == "" {
 		client = normalizeOptionalClientID(requestctx.PreferredUIClientIDFromContext(ctx))
 	}
-	clientID, namespace, _, win, err := s.reg.FindWindow(ctx, conversationID, client, strings.TrimSpace(input.WindowID), strings.TrimSpace(input.WindowKey))
+	clientID, namespace, _, win, err := s.reg.FindInteractiveWindow(ctx, conversationID, client, strings.TrimSpace(input.WindowID), strings.TrimSpace(input.WindowKey), false)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,11 @@ func (s *Service) readControls(ctx context.Context, input ReadTarget, controlID 
 	if response == nil || !response.OK {
 		return fmt.Errorf("live UI control Read unavailable")
 	}
-	projected, err := uicontext.RedactReadJSON(response.Result, uicontext.ReadOptions{Metadata: win.Metadata, DataSourceRef: strings.TrimSpace(input.DataSourceRef), MaxItems: 50})
+	metadata, err := win.ControlReadMetadata()
+	if err != nil {
+		return fmt.Errorf("load control redaction metadata: %w", err)
+	}
+	projected, err := uicontext.RedactReadJSON(response.Result, uicontext.ReadOptions{Metadata: metadata, DataSourceRef: strings.TrimSpace(input.DataSourceRef), MaxItems: 50})
 	if err != nil {
 		return err
 	}

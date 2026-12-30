@@ -280,7 +280,14 @@ func (s *Service) UICommand(ctx context.Context, in *UICommandInput) (output *UI
 			return nil, err
 		}
 	}
-	if s.canonicalWindowCatalog() && openedPin == nil && !conversationFeed && !workspaceVisibility {
+	published, _ := ctx.Value(publishedCommandKey{}).(*publishedBinding)
+	if published != nil {
+		var err error
+		in, err = published.command(ctx, s, ns, in)
+		if err != nil {
+			return nil, err
+		}
+	} else if s.canonicalWindowCatalog() && openedPin == nil && !conversationFeed && !workspaceVisibility {
 		var err error
 		commandPin, err = s.authorizePinnedCommand(ctx, ns, clientID, in.Method, in.Params)
 		if err != nil {
@@ -341,10 +348,18 @@ func (s *Service) UICommand(ctx context.Context, in *UICommandInput) (output *UI
 	}
 	resp, err := s.hub.Call(callCtx, ns, in.ClientID, in.Method, in.Params)
 	if err != nil {
+		if published != nil {
+			return nil, fmt.Errorf("could not confirm %s; read current window state before retrying: %w", in.Method, err)
+		}
 		if workspaceVisibility {
 			return nil, fmt.Errorf("could not confirm the visibility change; check Manage Workspace before retrying: %w", err)
 		}
 		return nil, err
+	}
+	if published != nil && resp.OK {
+		if err := published.verifyCompletion(ctx); err != nil {
+			return nil, fmt.Errorf("could not verify %s completion; read current window state before retrying: %w", in.Method, err)
+		}
 	}
 	if pureOpen {
 		var finish func() error

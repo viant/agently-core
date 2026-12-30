@@ -14,6 +14,17 @@ import (
 // WindowRequestContext carries only a revalidated server instance pin. A wire
 // resource may constrain the request but cannot authorize a different instance.
 func (r *Registry) WindowRequestContext(ctx context.Context, namespace, clientID string, window *WindowSnapshot, requested *identity.ResolvedResource, targets ...*types.WindowTarget) (context.Context, error) {
+	if window != nil && window.published != nil {
+		if requested != nil || namespace != window.published.Namespace() {
+			return nil, identity.ErrResourceDenied
+		}
+		for _, target := range targets {
+			if target != nil && !types.SameConsumerWindowTarget(target, window.published.Variant.Window.ResourceTarget) {
+				return nil, identity.ErrResourceDenied
+			}
+		}
+		return r.bridge.PublishedCommandContext(ctx, window.published)
+	}
 	if !r.canonicalResources() {
 		if requested != nil {
 			return nil, fmt.Errorf("canonical window resource resolution is not configured")
@@ -153,11 +164,8 @@ func (r *Registry) readPublishedDataSourceWindow(ctx context.Context, conversati
 	// Only server-authored metadata may determine which fields need redaction.
 	result := &WindowSnapshot{WindowID: windowID, WindowKey: win.WindowKey, DataSources: allowed}
 	if ref != "" {
-		encoded, err := json.Marshal(types.ConsumerWindow(definition))
+		result.Metadata, err = publishedReadMetadata(definition)
 		if err != nil {
-			return nil, true, err
-		}
-		if err = json.Unmarshal(encoded, &result.Metadata); err != nil {
 			return nil, true, err
 		}
 	}

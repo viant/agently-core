@@ -164,7 +164,7 @@ func (s *Service) operate(ctx context.Context, input *SetValueInput, output *Com
 	if preferredClientID == "" {
 		preferredClientID = normalizeOptionalClientID(runtimerequestctx.PreferredUIClientIDFromContext(ctx))
 	}
-	clientID, namespace, _, win, err := s.reg.FindWindow(ctx, conversationID, preferredClientID, windowID, windowKey)
+	clientID, namespace, _, win, err := s.reg.FindInteractiveWindow(ctx, conversationID, preferredClientID, windowID, windowKey, false)
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,9 @@ func (s *Service) operate(ctx context.Context, input *SetValueInput, output *Com
 		OperationRevision   uint32                           `json:"operationRevision"`
 	}
 	if len(resp.Result) > 0 {
-		_ = json.Unmarshal(resp.Result, &liveResult)
+		if err := json.Unmarshal(resp.Result, &liveResult); err != nil && resp.OK {
+			return fmt.Errorf("could not confirm %s result; read current window state before retrying: %w", method, err)
+		}
 	}
 	output.Receipt = liveResult.Receipt
 	output.OperationRevision = liveResult.OperationRevision

@@ -78,7 +78,13 @@ func (s *Service) workspaceRefresh(ctx context.Context, in, out interface{}, lis
 	if !list && (scope == "tab" && (input.ContainerID == "" || input.TabID == "") || scope == "form" && input.FormID == "") {
 		return fmt.Errorf("refresh scope requires its declared target identifiers")
 	}
-	target, err := s.resolveWindowTarget(ctx, input.ClientID, windowID, "")
+	var target *resolvedWindowTarget
+	var err error
+	if list {
+		target, err = s.resolveInteractiveTarget(ctx, input.ClientID, windowID)
+	} else {
+		target, err = s.resolveWindowTarget(ctx, input.ClientID, windowID, "")
+	}
 	if err != nil {
 		return err
 	}
