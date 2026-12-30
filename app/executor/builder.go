@@ -77,6 +77,7 @@ import (
 )
 
 type Runtime struct {
+	localMCPClosers           []func(context.Context) error
 	publicPrimitiveDefault    bool
 	NativeLayoutSource        *resourcesvc.CapturedLayoutSource
 	ExecutionContext          func(context.Context) context.Context
@@ -174,6 +175,7 @@ func resolveScratchpadTemplate() string {
 }
 
 type Builder struct {
+	localMCPRegistrations          []LocalMCPRegistration
 	presentationPrincipalResolver  gating.PrincipalResolver
 	nativeWindowDefaults           []resourcesvc.NativeFrameworkWindowBinding
 	nativeWindowAliases            map[string]string
@@ -410,6 +412,19 @@ func (b *Builder) WithModelFinder(v llm.Finder) *Builder         { b.modelFinder
 func (b *Builder) WithEmbedderFinder(v embedder.Finder) *Builder { b.embedderFinder = v; return b }
 func (b *Builder) WithAugmenter(v *augmenter.Service) *Builder   { b.augmenter = v; return b }
 func (b *Builder) WithMCPManager(v *mcpmgr.Manager) *Builder     { b.mcpManager = v; return b }
+
+// LocalMCPRegistration installs a process-owned client through Runtime.MCPManager
+// before the workspace definition reader reserves the local names. A returned
+// cleanup runs even if this registration or a later startup phase fails.
+type LocalMCPRegistration func(context.Context, *Runtime) (func(context.Context) error, error)
+
+// WithLocalMCPRegistration appends a host registration in startup order.
+func (b *Builder) WithLocalMCPRegistration(register LocalMCPRegistration) *Builder {
+	if register != nil {
+		b.localMCPRegistrations = append(b.localMCPRegistrations, register)
+	}
+	return b
+}
 
 // WithPrimitiveAuthority registers verified host identity for delegated
 // discovery. Namespace restrictions belong to MCP connections, not here.
@@ -1144,6 +1159,15 @@ func (b *Builder) Build(ctx context.Context) (*Runtime, error) {
 		return nil, err
 	}
 	primitiveSkillTiming.End(observe.OK, observe.CacheBypass)
+	for _, register := range b.localMCPRegistrations {
+		closeLocal, err := register(ctx, out)
+		if closeLocal != nil {
+			out.localMCPClosers = append(out.localMCPClosers, closeLocal)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("register local MCP: %w", err)
+		}
+	}
 	definitionTiming := observe.Start(ctx, "startup.runtime.mcp_definitions", observe.Labels{})
 	if err := b.bindMCPDefinitions(out); err != nil {
 		definitionTiming.End(observe.OutcomeFor(err), observe.CacheBypass)
@@ -1242,6 +1266,9 @@ func (r *Runtime) Close(ctx context.Context) error {
 		return nil
 	}
 	r.closeOnce.Do(func() {
+		for i := len(r.localMCPClosers) - 1; i >= 0; i-- {
+			r.closeError = errors.Join(r.closeError, r.localMCPClosers[i](ctx))
+		}
 		if r.mcpDefinitions != nil {
 			r.mcpDefinitions.gateway.Close()
 			r.mcpDefinitions.failures.Close()
