@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -28,6 +29,7 @@ func TestProtocolReuseUpgradePreservesNativeDataAndIsIdempotent(t *testing.T) {
 		`INSERT INTO message(id,conversation_id,turn_id,role,content) VALUES('m','c','t','user','Original question')`,
 		`INSERT INTO call_payload(id,kind,mime_type,size_bytes,storage,inline_body) VALUES('p','tool_response','application/json',2,'inline','{}')`,
 		`INSERT INTO report_run(report_run_id,owner_id,conversation_id,materializer,status,started_at,revision,ui_run_request_id,report_fill_json) VALUES('report','u','c','forge','completed',CURRENT_TIMESTAMP,2,'ui-request','{"data":"kept"}')`,
+		`INSERT INTO workspace_resources(kind,name,data,updated_at) VALUES('example','legacy',X'00FF','2020-01-01 00:00:00')`,
 		// Disposable POC protocol tables are not part of the old application schema.
 		`CREATE TABLE agui_thread(thread_id TEXT PRIMARY KEY)`,
 		`CREATE TABLE agui_run(run_key TEXT PRIMARY KEY,thread_id TEXT REFERENCES agui_thread(thread_id))`,
@@ -71,6 +73,22 @@ func TestProtocolReuseUpgradePreservesNativeDataAndIsIdempotent(t *testing.T) {
 	}
 	if err = db.QueryRow(`SELECT report_fill_json FROM report_run WHERE report_run_id='report'`).Scan(&fill); err != nil || fill != `{"data":"kept"}` {
 		t.Fatalf("report changed: %v", err)
+	}
+	var data, updatedAt string
+	var scope sql.NullString
+	err = db.QueryRow(`SELECT hex(data), CAST(updated_at AS TEXT), resource_scope FROM workspace_resources WHERE kind='example' AND name='legacy'`).Scan(&data, &updatedAt, &scope)
+	if err != nil || data != "00FF" || updatedAt != "2020-01-01 00:00:00" || scope.Valid {
+		t.Fatalf("workspace resource changed: data=%s updated_at=%s scope=%v err=%v", data, updatedAt, scope, err)
+	}
+	const insertResource = `INSERT INTO workspace_resources(kind,name,data,resource_scope,resource_key,revision,request_key) VALUES('example',?,X'00','scope','key',?,?)`
+	if _, err = db.Exec(insertResource, "first", 1, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(insertResource, "duplicate-revision", 1, "other"); err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		t.Fatalf("duplicate workspace resource revision: %v", err)
+	}
+	if _, err = db.Exec(insertResource, "duplicate-request", 2, "request"); err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		t.Fatalf("duplicate workspace resource request: %v", err)
 	}
 	for _, table := range []string{"agui_thread", "agui_run", "agui_event", "agui_lease"} {
 		exists, err := sqliteTableExists(ctx, db, table)

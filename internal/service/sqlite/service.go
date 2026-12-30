@@ -130,7 +130,7 @@ func applyCompatibilityMigrations(ctx context.Context, db *sql.DB) error {
 	if err := removeSQLiteChecks(ctx, db); err != nil {
 		return err
 	}
-	if err := ensureProtocolReuseColumns(ctx, db); err != nil {
+	if err := ensureProtocolAndWorkspaceResourceColumns(ctx, db); err != nil {
 		return err
 	}
 	if err := ensureLegacyToolApprovalQueueColumns(ctx, db); err != nil {

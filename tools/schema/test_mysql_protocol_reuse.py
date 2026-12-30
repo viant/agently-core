@@ -38,14 +38,17 @@ INSERT INTO conversation(id,title,created_by_user_id) VALUES('keep','Original','
 INSERT INTO turn(id,conversation_id,status) VALUES('turn','keep','succeeded');
 INSERT INTO run(id,conversation_id,turn_id,status,checkpoint_data) VALUES('execution','keep','turn','completed','checkpoint');
 INSERT INTO call_payload(id,kind,mime_type,size_bytes,storage,inline_body) VALUES('payload','tool_response','application/json',2,'inline','{{}}');
+INSERT INTO workspace_resources(kind,name,data,updated_at) VALUES('example','legacy',X'00FF','2020-01-01 00:00:00');
 """)
         query(full)
         query(full)
-        assert query(f"SELECT version_number FROM `{name}`.schema_version;") == "44"
+        assert query(f"SELECT version_number FROM `{name}`.schema_version;") == "45"
         assert query(f"SELECT feedback_rating,feedback_comment,feedback_updated_at FROM `{name}`.turn WHERE id='turn';") == "0\tNULL\tNULL"
         assert query(f"SELECT title,protocol_only FROM `{name}`.conversation WHERE id='keep';") == "Original\t0"
         assert query(f"SELECT status,run_kind,checkpoint_data FROM `{name}`.run WHERE id='execution';") == "completed\texecution\tcheckpoint"
         assert query(f"SELECT kind,inline_body FROM `{name}`.call_payload WHERE id='payload';") == "tool_response\t{}"
+        assert query(f"""SELECT HEX(data),updated_at,resource_scope FROM `{name}`.workspace_resources
+WHERE kind='example' AND name='legacy';""") == "00FF\t2020-01-01 00:00:00\tNULL"
         assert query(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{name}' AND TABLE_NAME IN ('agui_thread','agui_run','agui_event','agui_lease');") == "0"
         query(f"""USE `{name}`;
 INSERT INTO run(id,conversation_id,run_kind,protocol_key,protocol_status,protocol_run_id)
