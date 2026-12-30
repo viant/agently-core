@@ -102,11 +102,7 @@ func newPrimitiveSkillDelivery(ctx context.Context, gateway *resources.Gateway, 
 			if len(definition.Document) == 0 {
 				return nil, fmt.Errorf("native skill entrypoint missing")
 			}
-			files := fstest.MapFS{"SKILL.md": {Data: definition.Document}}
-			for name, data := range definition.Files {
-				files[name] = &fstest.MapFile{Data: data}
-			}
-			compiled, err := (skillformat.Compiler{Source: files}).Compile(ctx, uri)
+			compiled, err := compileNativeSkill(ctx, uri, definition)
 			if err != nil {
 				return nil, err
 			}
@@ -276,12 +272,16 @@ func (d *primitiveSkillDelivery) List(ctx context.Context) ([]proto.Metadata, er
 	}
 }
 func (d *primitiveSkillDelivery) OwnsReference(key string) bool {
-	return d.source.OwnsPublishedSkill(key)
+	return d.source.OwnsPublishedSkill(key) || d.ownsPersonalSkill(key)
 }
 
 func (d *primitiveSkillDelivery) Read(ctx context.Context, key string) (*proto.Skill, bool, error) {
 	if !strings.HasPrefix(key, "skill://") || strings.Contains(key, "?") {
 		return nil, false, nil
+	}
+	if d.ownsPersonalSkill(key) {
+		item, err := d.readPersonalSkill(ctx, key)
+		return item, true, err
 	}
 	selected, err := d.selectSkill(ctx, key)
 	if err != nil {
@@ -395,6 +395,62 @@ func (d *primitiveSkillDelivery) selectSkill(ctx context.Context, key string) (*
 	return selected, nil
 }
 
+func compileNativeSkill(ctx context.Context, entry string, definition nativeSkillDefinition) (*skillformat.Static, error) {
+	files := fstest.MapFS{"SKILL.md": {Data: definition.Document}}
+	for name, data := range definition.Files {
+		files[name] = &fstest.MapFile{Data: data}
+	}
+	return (skillformat.Compiler{Source: files}).Compile(ctx, entry)
+}
+
+func (d *primitiveSkillDelivery) ownsPersonalSkill(key string) bool {
+	uri, err := identity.ParseResourceURI(key)
+	return err == nil && uri.Kind == "skill" && uri.Namespace == "users" &&
+		d.gateway.Manager.IsLocalClient(userReportsProviderIdentity)
+}
+
+func (d *primitiveSkillDelivery) personalSkillPackage(ctx context.Context, key string) (*skillformat.Static, error) {
+	uri, err := identity.ParseResourceURI(key)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := d.gateway.ConnectionForResource(ctx, uri, userReportsProviderIdentity)
+	if err != nil {
+		return nil, err
+	}
+	got, err := resources.Get[nativeSkillDefinition](ctx, d.gateway, connection, identity.ResourceRef{URI: key}, nil)
+	if err != nil {
+		return nil, err
+	}
+	entry := strings.TrimSuffix(key, "/SKILL.md") + "/SKILL.md"
+	return compileNativeSkill(ctx, entry, got.Definition)
+}
+
+func readCompiledSkill(ctx context.Context, compiled *skillformat.Static, uri string) (*schema.ReadResourceResult, error) {
+	result, rpcErr := compiled.ReadResource(ctx, &schema.ReadResourceRequest{Params: schema.ReadResourceRequestParams{Uri: uri}})
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return result, nil
+}
+
+func (d *primitiveSkillDelivery) readPersonalSkill(ctx context.Context, key string) (*proto.Skill, error) {
+	compiled, err := d.personalSkillPackage(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	manifest := compiled.Metadata()
+	item, err := skills.ReadManifestDocument(ctx, &schema.GetSkillResult{Skill: manifest, ResultType: "complete"}, manifest.Uri,
+		userReportsProviderIdentity, 0, func(ctx context.Context, uri string) (*schema.ReadResourceResult, error) {
+			return readCompiledSkill(ctx, compiled, uri)
+		})
+	if err != nil {
+		return nil, err
+	}
+	item.CatalogURI = key
+	return item, nil
+}
+
 func (d *primitiveSkillDelivery) ReadRemoteResource(ctx context.Context, item *proto.Skill, uri string) (*schema.ReadResourceResult, bool, error) {
 	// Native extension references carry their separate manifest identity. Only
 	// the generic canonical reference is owned by this adapter.
@@ -403,6 +459,17 @@ func (d *primitiveSkillDelivery) ReadRemoteResource(ctx context.Context, item *p
 	}
 	if ref, err := proto.ParseRef(item.CatalogURI); err == nil && ref.ResourceURI != "" {
 		return nil, false, nil
+	}
+	if d.ownsPersonalSkill(item.CatalogURI) {
+		if item.ServerID != userReportsProviderIdentity {
+			return nil, true, identity.ErrResourceDenied
+		}
+		compiled, err := d.personalSkillPackage(ctx, item.CatalogURI)
+		if err != nil {
+			return nil, true, err
+		}
+		result, err := readCompiledSkill(ctx, compiled, uri)
+		return result, true, err
 	}
 	selected, err := d.selectSkill(ctx, item.CatalogURI)
 	if err != nil {

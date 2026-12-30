@@ -20,6 +20,7 @@ import (
 	_ "github.com/viant/agently-core/internal/store/scheduledmaintenance"
 	_ "github.com/viant/agently-core/internal/store/technicalmaintenance"
 	_ "github.com/viant/agently-core/internal/store/terminalartifact"
+	_ "github.com/viant/agently-core/internal/store/workspaceresource"
 	"github.com/viant/datly/standalone"
 	"github.com/viant/datly/standalone/config"
 	_ "github.com/viant/sqlx/metadata/product/mysql"

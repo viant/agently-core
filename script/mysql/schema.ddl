@@ -873,3 +873,23 @@ CREATE INDEX idx_run_protocol_recovery ON run (run_kind, protocol_key, protocol_
 CREATE UNIQUE INDEX ux_payload_run_sequence ON call_payload (run_id, sequence);
 
 ALTER TABLE call_payload ADD CONSTRAINT fk_payload_protocol_run FOREIGN KEY (run_id) REFERENCES run(id) ON DELETE CASCADE;
+
+CREATE TABLE IF NOT EXISTS workspace_resources (
+  kind VARCHAR(255) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  data MEDIUMBLOB NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  resource_scope CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  resource_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  resource_uri TEXT NULL,
+  revision BIGINT NULL,
+  format_version BIGINT NULL,
+  title TEXT NULL,
+  archived TINYINT NULL,
+  fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  request_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  PRIMARY KEY (kind, name),
+  UNIQUE KEY workspace_resources_scope_revision (resource_scope, kind, resource_key, revision),
+  UNIQUE KEY workspace_resources_request (resource_scope, kind, resource_key, request_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

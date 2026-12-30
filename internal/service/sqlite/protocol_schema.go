@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Upgrade only protocol columns, reading their definitions from the canonical
+// Upgrade protocol and workspace resource columns, reading their definitions from the canonical
 // bootstrap DDL. Existing application rows and execution defaults are retained.
 // This is schema provisioning, not an application data-access path.
 func ensureProtocolReuseColumns(ctx context.Context, db *sql.DB) error {
-	for _, table := range []string{"conversation", "run", "call_payload"} {
+	for _, table := range []string{"conversation", "run", "call_payload", "workspace_resources"} {
 		exists, err := sqliteTableExists(ctx, db, table)
 		if err != nil {
 			return fmt.Errorf("inspect protocol schema %s: %w", table, err)
@@ -37,6 +37,9 @@ func ensureProtocolReuseColumns(ctx context.Context, db *sql.DB) error {
 			}
 			column := fields[0]
 			selected := strings.HasPrefix(column, "protocol_") || table == "run" && column == "run_kind" || table == "call_payload" && (column == "run_id" || column == "sequence")
+			if table == "workspace_resources" {
+				selected = strings.HasPrefix(column, "resource_") || column == "revision" || column == "format_version" || column == "title" || column == "archived" || column == "fingerprint" || strings.HasPrefix(column, "request_")
+			}
 			if !selected {
 				continue
 			}

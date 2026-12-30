@@ -13,6 +13,8 @@ pipeline:
       - cd $projectRoot
       - rm -f bin/datly-schema.db
       - env GOWORK=off go run ./tools/schema bin/datly-schema.db
+      - bin/datly-stock transcribe get -dir . -schema -connector agently -driver sqlite3 -dsn bin/datly-schema.db github.com/viant/agently-core/dql/workspaceresource/read
+      - bin/datly-stock transcribe post -dir . -schema -connector agently -driver sqlite3 -dsn bin/datly-schema.db github.com/viant/agently-core/dql/workspaceresource/write
       - bin/datly-stock transcribe get -dir . -schema -connector agently -driver sqlite3 -dsn bin/datly-schema.db github.com/viant/agently-core/dql/reportingevidence/run/read
       - bin/datly-stock transcribe get -dir . -schema -connector agently -driver sqlite3 -dsn bin/datly-schema.db github.com/viant/agently-core/dql/reportingevidence/document/read
       - bin/datly-stock transcribe post -dir . -schema -connector agently -driver sqlite3 -dsn bin/datly-schema.db github.com/viant/agently-core/dql/reportingevidence/document/write

@@ -489,8 +489,20 @@ CREATE TABLE IF NOT EXISTS workspace_resources (
     name TEXT NOT NULL,
     data BLOB NOT NULL,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resource_scope TEXT,
+    resource_key TEXT,
+    resource_uri TEXT,
+    revision INTEGER,
+    format_version INTEGER,
+    title TEXT,
+    archived INTEGER,
+    fingerprint TEXT,
+    request_key TEXT,
+    request_hash TEXT,
     PRIMARY KEY (kind, name)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_resources_scope_revision ON workspace_resources (resource_scope, kind, resource_key, revision);
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_resources_request ON workspace_resources (resource_scope, kind, resource_key, request_key);
 
 CREATE TABLE IF NOT EXISTS session (
     id TEXT PRIMARY KEY,

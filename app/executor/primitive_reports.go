@@ -2,9 +2,13 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/viant/agently-core/internal/store/workspaceresource"
 	mcpcfg "github.com/viant/agently-core/protocol/mcp/config"
 	provider "github.com/viant/agently-core/service/resource/provider"
 	userprovider "github.com/viant/agently-core/service/resource/provider/user"
+	"github.com/viant/agently-core/workspace"
+	primitive "github.com/viant/forge/backend/provider/contract"
 	mcp "github.com/viant/mcp"
 	mcpclient "github.com/viant/mcp/client"
 
@@ -103,17 +107,7 @@ func (b *Builder) configureUserReports(out *Runtime, catalog *resources.ReportGa
 	}
 	catalog.PreparePage = source.PrepareCatalogPage
 	source.SetDefinitionValidator(out.Reporting.ValidateDefinition)
-	local, err := provider.NewLocalProvider(provider.LocalConfig{
-		ProviderIdentity: name, Actor: out.PrimitiveProviders.Actor, Verify: out.PrimitiveProviders.Verify,
-		Catalog: source, Authoring: source, Authorize: userprovider.Authorize,
-		Validators: map[string]provider.LocalResourceValidator{"report": resources.ValidateReportEnvelope},
-	})
-	if err != nil {
-		return err
-	}
-	if err = out.MCPManager.RegisterLocal(context.Background(), name, &mcpcfg.MCPClient{
-		ClientOptions: &mcp.ClientOptions{}, PrimitiveProviderIdentity: name, PrimitiveNamespaces: []string{"users"},
-	}, func(context.Context) (mcpclient.Interface, error) { return provider.NewLocalMCPClient(local) }); err != nil {
+	if err := registerUserPrimitiveProvider(out, source); err != nil {
 		return err
 	}
 	writer, err := resources.NewAuthoring(out.PrimitiveProviders, name)
@@ -121,5 +115,54 @@ func (b *Builder) configureUserReports(out *Runtime, catalog *resources.ReportGa
 		return err
 	}
 	out.Reporting.SetReportResourceService(writer)
+	return nil
+}
+
+func registerUserPrimitiveProvider(out *Runtime, reports *userprovider.Reports) error {
+	const name = userReportsProviderIdentity
+	var catalog provider.LocalCatalog = reports
+	var authoring primitive.ResourceAuthoring = reports
+	validators := map[string]provider.LocalResourceValidator{}
+	if reports != nil {
+		validators["report"] = resources.ValidateReportEnvelope
+	}
+	if out.Native != nil {
+		definitions := map[string]provider.LocalResourceValidator{
+			"playbook":             resources.ValidateIntentDefinition,
+			"skill":                resources.ValidateNativeSkillDefinition,
+			primitive.WorkflowKind: validateWorkspaceWorkflow,
+		}
+		source := userprovider.NewResources(reports, workspaceresource.Store{Invoker: out.Native}, name, workspace.Root(), out.PrimitiveProviders.Actor, definitions)
+		catalog, authoring = source, source
+		for kind, validate := range definitions {
+			validators[kind] = validate
+		}
+	}
+	local, err := provider.NewLocalProvider(provider.LocalConfig{
+		ProviderIdentity: name, Actor: out.PrimitiveProviders.Actor, Verify: out.PrimitiveProviders.Verify,
+		Catalog: catalog, Authoring: authoring, Authorize: userprovider.Authorize,
+		Validators: validators,
+	})
+	if err != nil {
+		return err
+	}
+	return out.MCPManager.RegisterLocal(context.Background(), name, &mcpcfg.MCPClient{
+		ClientOptions: &mcp.ClientOptions{}, PrimitiveProviderIdentity: name, PrimitiveNamespaces: []string{"users"},
+	}, func(context.Context) (mcpclient.Interface, error) { return provider.NewLocalMCPClient(local) })
+}
+
+// Core checks the workflow draft carrier. The workflow producer validates the
+// graph when publishing or admitting it for execution.
+func validateWorkspaceWorkflow(version int64, raw json.RawMessage) error {
+	var draft struct {
+		SchemaVersion int64                      `json:"schemaVersion"`
+		Start         string                     `json:"start"`
+		Tasks         map[string]json.RawMessage `json:"tasks"`
+		Steps         map[string]json.RawMessage `json:"steps"`
+	}
+	if version != 1 || json.Unmarshal(raw, &draft) != nil || draft.SchemaVersion != version ||
+		draft.Start == "" || len(draft.Tasks) == 0 || len(draft.Steps) == 0 {
+		return identity.ErrResource
+	}
 	return nil
 }
