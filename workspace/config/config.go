@@ -32,10 +32,12 @@ const (
 // Root represents the root workspace config.yaml in a reusable decoded form.
 // Package-specific consumers can decode sections they own from the stored YAML nodes.
 type Root struct {
-	DefaultNode   yaml.Node               `yaml:"default"`
-	AuthNode      yaml.Node               `yaml:"auth"`
-	MCPServer     *mcpexpose.ServerConfig `yaml:"mcpServer"`
-	Raw           map[string]interface{}  `yaml:",inline"`
+	Connectors    map[string]DatabaseConnector `yaml:"connectors" json:"-"`
+	WorkflowNode  yaml.Node                    `yaml:"workflow" json:"-"`
+	DefaultNode   yaml.Node                    `yaml:"default"`
+	AuthNode      yaml.Node                    `yaml:"auth"`
+	MCPServer     *mcpexpose.ServerConfig      `yaml:"mcpServer"`
+	Raw           map[string]interface{}       `yaml:",inline"`
 	workspaceRoot string
 }
 

@@ -45,7 +45,7 @@ require (
 	github.com/viant/mcp-tasks v0.1.0
 	github.com/viant/mcp-ui v0.2.1
 	github.com/viant/parsly v0.3.3
-	github.com/viant/scy v0.35.1
+	github.com/viant/scy v0.36.1-0.20261230183910-acc409d05873
 	github.com/viant/toolbox v0.39.0 // indirect
 	github.com/viant/velty v0.4.1
 	github.com/viant/xdatly v1.0.1-0.20261015075741-94be032b69bb

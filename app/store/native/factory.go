@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/viant/agently-core/internal/datly/host"
 	"github.com/viant/agently-core/internal/dbconfig"
@@ -63,11 +62,10 @@ func New(ctx context.Context, options Options) (*standalone.Server, error) {
 }
 
 func connectorFromEnvironment(ctx context.Context, workspaceRoot string) (connector.Config, error) {
-	driver := strings.TrimSpace(os.Getenv("AGENTLY_DB_DRIVER"))
+	driver, dsn, secrets := dbconfig.Environment()
 	if driver == "" {
 		driver = "sqlite"
 	}
-	dsn := strings.TrimSpace(os.Getenv("AGENTLY_DB_DSN"))
 	if dsn == "" {
 		path := strings.TrimSpace(os.Getenv("AGENTLY_DB_PATH"))
 		if path == "" && strings.TrimSpace(workspaceRoot) == "" {
@@ -90,20 +88,7 @@ func connectorFromEnvironment(ctx context.Context, workspaceRoot string) (connec
 			}
 		}
 	}
-	expanded, _, err := dbconfig.ExpandDSN(ctx, dsn, os.Getenv("AGENTLY_DB_SECRETS"))
-	if err != nil {
-		return connector.Config{}, err
-	}
-	result := connector.Config{Name: "agently", Driver: driver, DSN: expanded}
-	if strings.EqualFold(driver, "mysql") {
-		result.ConnMaxLifetimeMs = int((55 * time.Minute) / time.Millisecond)
-		result.ConnMaxIdleTimeMs = int((5 * time.Minute) / time.Millisecond)
-		result.MaxIdleConns = 4
-	} else if strings.EqualFold(driver, "sqlite3") || strings.EqualFold(driver, "sqlite") {
-		result.MaxOpenConns = 2
-		result.MaxIdleConns = 2
-	}
-	return result, nil
+	return dbconfig.Resolve(ctx, "agently", driver, dsn, secrets)
 }
 
 func sqlite3DSN(dsn string) (string, error) {
