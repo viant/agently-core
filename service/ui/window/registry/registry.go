@@ -47,6 +47,7 @@ type SnapshotSelected struct {
 }
 
 type WindowSnapshot struct {
+	published          *forgeuisvc.PublishedSnapshot
 	OperationRevision  uint32                        `json:"operationRevision,omitempty"`
 	SemanticContext    map[string]interface{}        `json:"semanticContext,omitempty"`
 	ResourceTarget     *forgetypes.WindowTarget      `json:"resourceTarget,omitempty"`

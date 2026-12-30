@@ -45,16 +45,20 @@ type windowEnvelope struct {
 	Selected       struct {
 		WindowID string `json:"windowId"`
 	} `json:"selected"`
-	Windows []json.RawMessage `json:"windows"`
+	Windows    []json.RawMessage `json:"windows"`
+	identities []windowIdentity
 }
 
 type windowIdentity struct {
-	WindowID    string `json:"windowId"`
-	WindowKey   string `json:"windowKey"`
-	WindowTitle string `json:"windowTitle"`
-	InTab       bool   `json:"inTab"`
-	IsModal     bool   `json:"isModal"`
-	IsMinimized bool   `json:"isMinimized"`
+	ConversationID    string  `json:"conversationId,omitempty"`
+	Region            string  `json:"region,omitempty"`
+	OperationRevision *uint32 `json:"operationRevision,omitempty"`
+	WindowID          string  `json:"windowId"`
+	WindowKey         string  `json:"windowKey"`
+	WindowTitle       string  `json:"windowTitle"`
+	InTab             bool    `json:"inTab"`
+	IsModal           bool    `json:"isModal"`
+	IsMinimized       bool    `json:"isMinimized"`
 }
 
 func (s *Service) WindowList(ctx context.Context, in *WindowListInput) (*WindowListOutput, error) {
@@ -75,11 +79,7 @@ func (s *Service) WindowList(ctx context.Context, in *WindowListInput) (*WindowL
 	if err != nil {
 		return nil, err
 	}
-	for _, raw := range envelope.Windows {
-		identity, err := decodeWindowIdentity(raw)
-		if err != nil {
-			return nil, err
-		}
+	for _, identity := range envelope.identities {
 		result.Windows = append(result.Windows, WindowSummary{WindowID: identity.WindowID, WindowKey: identity.WindowKey,
 			WindowTitle: identity.WindowTitle, InTab: identity.InTab, IsModal: identity.IsModal,
 			IsMinimized: identity.IsMinimized, Selected: envelope.Selected.WindowID == identity.WindowID})
@@ -102,13 +102,9 @@ func (s *Service) WindowGet(ctx context.Context, in *WindowGetInput) (*WindowGet
 	if err != nil {
 		return nil, err
 	}
-	for _, raw := range envelope.Windows {
-		identity, err := decodeWindowIdentity(raw)
-		if err != nil {
-			return nil, err
-		}
+	for i, identity := range envelope.identities {
 		if identity.WindowID == in.WindowID {
-			return &WindowGetOutput{ClientID: snapshot.ClientID, Window: append(json.RawMessage(nil), raw...)}, nil
+			return &WindowGetOutput{ClientID: snapshot.ClientID, Window: append(json.RawMessage(nil), envelope.Windows[i]...)}, nil
 		}
 	}
 	return nil, errors.New("windowId is not present in the selected Forge UI client")
@@ -128,6 +124,7 @@ func decodeWindowEnvelope(raw json.RawMessage) (*windowEnvelope, error) {
 	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Windows == nil {
 		return nil, errors.New("Forge UI snapshot has no window list")
 	}
+	envelope.identities = make([]windowIdentity, 0, len(envelope.Windows))
 	seen := make(map[string]bool, len(envelope.Windows))
 	for _, window := range envelope.Windows {
 		identity, err := decodeWindowIdentity(window)
@@ -138,6 +135,7 @@ func decodeWindowEnvelope(raw json.RawMessage) (*windowEnvelope, error) {
 			return nil, errors.New("Forge UI snapshot contains duplicate windowId")
 		}
 		seen[identity.WindowID] = true
+		envelope.identities = append(envelope.identities, identity)
 	}
 	return &envelope, nil
 }

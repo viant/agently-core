@@ -166,9 +166,9 @@ func (s *Service) Methods() svc.Signatures {
 		{Name: "refresh", Description: "Refresh a registered window, tab or form through current host admission; reloadMetadata requests definition refresh. Unsupported data scopes fail without fetching sources.", Input: reflect.TypeOf(&RefreshInput{}), Output: reflect.TypeOf(&RefreshOutput{})},
 		{Name: "refreshCapabilities", Description: "List exact currently registered window/tab/form refresh scopes, distinguishing metadata and data capabilities.", Input: reflect.TypeOf(&RefreshInput{}), Output: reflect.TypeOf(&RefreshOutput{})},
 		{Name: "list", Description: "List live UI windows for the current conversation.", Input: reflect.TypeOf(&ListInput{}), Output: reflect.TypeOf(&ListOutput{})},
-		{Name: "get", Description: "Inspect one live UI window by windowId or windowKey for the current conversation. For report windows, semanticContext.report contains applied parameters, draft parameters, loading status and completed-run state without report datasets. Prefer this lightweight read for filters, unapplied edits and loading-status questions. Does not run or change the window.", Input: reflect.TypeOf(&GetInput{}), Output: reflect.TypeOf(&GetOutput{})},
+		{Name: "get", Description: "Inspect one live UI window by windowId or windowKey. For tab navigation, surface.tabs lists available tabId and containerId pairs and identifies the selected tab. For report windows, semanticContext.report contains applied parameters, draft parameters, loading status and completed-run state without report datasets. Prefer this lightweight read for filters, unapplied edits and loading-status questions. Does not run or change the window.", Input: reflect.TypeOf(&GetInput{}), Output: reflect.TypeOf(&GetOutput{})},
 		{Name: "show", Description: "Activate an existing live UI window by windowId.", Input: reflect.TypeOf(&ActivateInput{}), Output: reflect.TypeOf(&CommandOutput{})},
-		{Name: "selectTab", Description: "Select a tab inside an existing live UI window by windowId and tabId.", Input: reflect.TypeOf(&SelectTabInput{}), Output: reflect.TypeOf(&CommandOutput{})},
+		{Name: "selectTab", Description: "Switch the selected tab in a live window by windowId and tabId. Use ui/window:get on that window for tab IDs, the current revision, or to verify the selected tab after switching.", Input: reflect.TypeOf(&SelectTabInput{}), Output: reflect.TypeOf(&CommandOutput{})},
 		{Name: "hide", Description: "Hide or close an existing live UI window by windowId.", Input: reflect.TypeOf(&HideInput{}), Output: reflect.TypeOf(&CommandOutput{})},
 	}
 }
@@ -204,7 +204,7 @@ func (s *Service) list(ctx context.Context, in, out interface{}) error {
 		return svc.NewInvalidOutputError(out)
 	}
 	conversationID := strings.TrimSpace(runtimerequestctx.ConversationIDFromContext(ctx))
-	items, err := s.reg.ListReadableByConversation(ctx, conversationID)
+	items, err := s.reg.ListInteractiveWindows(ctx, conversationID, normalizeOptionalClientID(input.ClientID), "", "", false)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (s *Service) get(ctx context.Context, in, out interface{}) error {
 	if preferredClientID == "" {
 		preferredClientID = normalizeOptionalClientID(runtimerequestctx.PreferredUIClientIDFromContext(ctx))
 	}
-	clientID, namespace, snap, win, err := s.reg.FindReadableWindow(ctx, conversationID, preferredClientID, input.WindowID, input.WindowKey)
+	clientID, namespace, snap, win, err := s.reg.FindInteractiveWindow(ctx, conversationID, preferredClientID, input.WindowID, input.WindowKey, true)
 	if err != nil {
 		return err
 	}
@@ -303,6 +303,21 @@ func (s *Service) get(ctx context.Context, in, out interface{}) error {
 	redacted.ReadTruncated = safe.Truncated
 	*output = redacted
 	return nil
+}
+
+// Only registered interactions may use a published window. Opening, hiding
+// and bulk form replacement continue to require their original authority.
+func (s *Service) resolveInteractiveTarget(ctx context.Context, client, windowID string) (*resolvedWindowTarget, error) {
+	client = normalizeOptionalClientID(client)
+	if client == "" {
+		client = normalizeOptionalClientID(runtimerequestctx.PreferredUIClientIDFromContext(ctx))
+	}
+	conversation := runtimerequestctx.ConversationIDFromContext(ctx)
+	id, ns, snap, win, err := s.reg.FindInteractiveWindow(ctx, conversation, client, windowID, "", true)
+	if err != nil {
+		return nil, err
+	}
+	return &resolvedWindowTarget{ClientID: id, Namespace: ns, Snapshot: snap, Window: win}, nil
 }
 
 func (s *Service) resolveWindowTarget(ctx context.Context, requestedClientID, windowID, windowKey string) (*resolvedWindowTarget, error) {
@@ -629,7 +644,7 @@ func (s *Service) selectTab(ctx context.Context, in, out interface{}) error {
 		return fmt.Errorf("tabId is required")
 	}
 	conversationID := strings.TrimSpace(runtimerequestctx.ConversationIDFromContext(ctx))
-	target, err := s.resolveWindowTarget(ctx, input.ClientID, windowID, "")
+	target, err := s.resolveInteractiveTarget(ctx, input.ClientID, windowID)
 	if err != nil {
 		return err
 	}

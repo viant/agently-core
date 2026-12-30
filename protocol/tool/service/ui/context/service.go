@@ -66,7 +66,7 @@ func (s *Service) Name() string { return Name }
 
 func (s *Service) Methods() svc.Signatures {
 	return []svc.Signature{
-		{Name: "get", Description: "Return the combined current-conversation workspace UI snapshot including visible windows, surfaces, datasource refs, and recent events.", Input: reflect.TypeOf(&GetInput{}), Output: reflect.TypeOf(&GetOutput{})},
+		{Name: "get", Description: "Return the combined current-conversation workspace UI snapshot including visible windows, selected tabs, datasource refs, and recent events.", Input: reflect.TypeOf(&GetInput{}), Output: reflect.TypeOf(&GetOutput{})},
 	}
 }
 
@@ -93,7 +93,7 @@ func (s *Service) get(ctx context.Context, in, out interface{}) error {
 	if preferredClientID == "" {
 		preferredClientID = normalizeOptionalClientID(runtimerequestctx.PreferredUIClientIDFromContext(ctx))
 	}
-	items, err := s.reg.ListReadableByConversation(ctx, conversationID)
+	items, err := s.reg.ListInteractiveWindows(ctx, conversationID, preferredClientID, input.WindowID, input.WindowKey, true)
 	if err != nil {
 		return err
 	}

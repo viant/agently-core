@@ -156,13 +156,12 @@ func (s *Service) setSelection(ctx context.Context, in, out interface{}) error {
 		return fmt.Errorf("identities are required")
 	}
 	conversationID := strings.TrimSpace(runtimerequestctx.ConversationIDFromContext(ctx))
-	clientID, namespace, _, win, err := s.reg.FindWindow(
+	clientID, namespace, _, win, err := s.reg.FindInteractiveWindow(
 		ctx,
 		conversationID,
 		requestedClientID(ctx, input.ClientID),
 		input.WindowID,
-		input.WindowKey,
-	)
+		input.WindowKey, false)
 	if err != nil {
 		return err
 	}

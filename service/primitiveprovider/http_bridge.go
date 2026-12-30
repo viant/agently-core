@@ -345,7 +345,7 @@ func (h *uiRPCHandler) handle(ctx context.Context, method string, params json.Ra
 		waitCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		reqCmd, err := h.bridge.hub.dequeueCommand(waitCtx, ns, clientID)
-		for err == nil && reqCmd != nil && !h.bridge.hub.commandCurrent(ns, clientID, reqCmd.ID) {
+		for err == nil && reqCmd != nil && !h.bridge.hub.commandCurrent(ns, clientID, reqCmd.ID, info) {
 			reqCmd, err = h.bridge.hub.dequeueCommand(waitCtx, ns, clientID)
 		}
 		if err != nil || reqCmd == nil {
@@ -357,7 +357,7 @@ func (h *uiRPCHandler) handle(ctx context.Context, method string, params json.Ra
 			log.Printf("[forge-ui] poll deliver ns=%q client=%q cmd=%q method=%q", ns, clientID, reqCmd.ID, reqCmd.Method)
 		}
 		encoded := mustJSON(map[string]any{"id": reqCmd.ID, "method": "ui.command", "params": reqCmd})
-		if !h.bridge.hub.commandCurrent(ns, clientID, reqCmd.ID) {
+		if !h.bridge.hub.commandCurrent(ns, clientID, reqCmd.ID, info) {
 			return nil, jsonrpc.NewInvalidParamsError("UI command lease expired", nil)
 		}
 		return encoded, nil
@@ -370,7 +370,7 @@ func (h *uiRPCHandler) handle(ctx context.Context, method string, params json.Ra
 			return nil, jsonrpc.NewInvalidParamsError("id required", nil)
 		}
 		if info != nil {
-			if !h.bridge.hub.deliverOwnedResponse(info.ns, info.clientID, &p) {
+			if !h.bridge.hub.deliverResponseFor(&commandOwner{namespace: info.ns, clientID: info.clientID, receiver: info.receiver}, &p) {
 				return nil, jsonrpc.NewInvalidParamsError("UI command owner mismatch", nil)
 			}
 		} else {
