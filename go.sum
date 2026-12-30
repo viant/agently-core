@@ -1235,6 +1235,8 @@ github.com/viant/scache v0.5.1-0.20241014222741-4367658dff4f h1:dWVuenSFFeAqWPsl
 github.com/viant/scache v0.5.1-0.20241014222741-4367658dff4f/go.mod h1:9fJAtgqQ3AOs6e6VBai7wusWQAQD/lD9m/e6yMMXSos=
 github.com/viant/scy v0.35.1 h1:nnLcWuiY9HNM7S4MbIQz018VUP8U23DyzTHquE0XyEM=
 github.com/viant/scy v0.35.1/go.mod h1:g0VcBa8khWhEZcqdIucss4irMGL+qpbRMnjr5IvB7Bw=
+github.com/viant/scy v0.36.1-0.20261230183910-acc409d05873 h1:sdE3pMxXnLwWhpebdoIvwU/i0Z1T5esY9tXXFHi3Lfw=
+github.com/viant/scy v0.36.1-0.20261230183910-acc409d05873/go.mod h1:g0VcBa8khWhEZcqdIucss4irMGL+qpbRMnjr5IvB7Bw=
 github.com/viant/sqlite-vec v0.3.1 h1:vwpDhDQzhiODBuTtkXe4qQms8Dpg/L+3HjAg9hHk9n4=
 github.com/viant/sqlite-vec v0.3.1/go.mod h1:SA89LGdU/cxpc/gsvat2MYtJYrv3bg9mtW/uHMs2nBs=
 github.com/viant/sqlparser v0.13.1 h1:LA96naV4gsRR14jSppYyhFoW3KNNP2MQqsNQPAHufhU=
