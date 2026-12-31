@@ -106,7 +106,10 @@ type LayoutHistoryPagination struct {
 	AutoLoad *bool  `json:"autoLoad,omitempty" yaml:"autoLoad,omitempty"`
 }
 type LayoutTopbar struct {
-	Actions []LayoutMenu `json:"actions,omitempty" yaml:"actions,omitempty"`
+	// Items refer to admitted application menus, just like sidebar placements.
+	// They carry no executable action or independent authorization.
+	Items   []LayoutNavigationItem `json:"items,omitempty" yaml:"items,omitempty"`
+	Actions []LayoutMenu           `json:"actions,omitempty" yaml:"actions,omitempty"`
 }
 type LayoutRight struct {
 	Mode string `json:"mode,omitempty" yaml:"mode,omitempty"`
@@ -421,6 +424,20 @@ func validateLayoutYAML(node *yaml.Node) error {
 	return nil
 }
 
+func validateNavigationItems(group string, items []LayoutNavigationItem) error {
+	for _, item := range items {
+		if item.ApplicationID == "" || len(item.MenuPath) == 0 {
+			return fmt.Errorf("navigation group %s requires application and menu path references", group)
+		}
+		for _, id := range item.MenuPath {
+			if id == "" {
+				return fmt.Errorf("navigation group %s has an empty menu path segment", group)
+			}
+		}
+	}
+	return nil
+}
+
 func validateLayout(layout *Layout) error {
 	if layout.Version != 1 || strings.TrimSpace(layout.ID) == "" {
 		return fmt.Errorf("layout requires version 1 and id")
@@ -439,15 +456,8 @@ func validateLayout(layout *Layout) error {
 					return fmt.Errorf("invalid or duplicate navigation group %q", group.ID)
 				}
 				groups[group.ID] = true
-				for _, item := range group.Items {
-					if item.ApplicationID == "" || len(item.MenuPath) == 0 {
-						return fmt.Errorf("navigation group %s requires application and menu path references", group.ID)
-					}
-					for _, id := range item.MenuPath {
-						if id == "" {
-							return fmt.Errorf("navigation group %s has an empty menu path segment", group.ID)
-						}
-					}
+				if err := validateNavigationItems(group.ID, group.Items); err != nil {
+					return err
 				}
 			}
 		}
@@ -481,6 +491,9 @@ func validateLayout(layout *Layout) error {
 		providers[provider.ID] = true
 	}
 	if layout.Topbar != nil {
+		if err := validateNavigationItems("topbar", layout.Topbar.Items); err != nil {
+			return err
+		}
 		if err := validateMenus(layout.Topbar.Actions, map[string]bool{}, providers); err != nil {
 			return fmt.Errorf("topbar: %w", err)
 		}

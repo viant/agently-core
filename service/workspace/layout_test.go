@@ -306,6 +306,58 @@ func TestAuthzLayoutKeepsOpaqueWindowIDsExact(t *testing.T) {
 	}
 }
 
+func TestLayoutTopbarReferencesReuseAdmittedMenus(t *testing.T) {
+	const source = `version: 1
+id: workspace
+topbar:
+  items:
+    - applicationId: app
+      menuPath: [tools, '*']
+  actions:
+    - id: local
+      title: Local
+      action: {type: window, windowKey: schedule}
+applications:
+  - id: app
+    title: Example
+    menus:
+      - id: tools
+        title: Tools
+        children:
+          - id: first
+            title: First
+            action: {type: window, windowKey: one}
+`
+	var layout Layout
+	if err := yaml.Unmarshal([]byte(source), &layout); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateLayout(&layout); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &layoutPolicyResolver{}
+	visible, err := filterLayoutContextWithRuntimes(t.Context(), &layout, policy.NewRuntime(resolver, policy.OperationWindowView), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolver.calls != 1 || len(resolver.request.Candidates) != 2 || len(visible.Applications) != 1 || len(visible.Topbar.Actions) != 0 {
+		t.Fatalf("duplicate or incorrect menu authorization: %d calls, %+v", resolver.calls, visible)
+	}
+	wire, err := json.Marshal(visible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wire), `"menuPath":["tools","*"]`) || strings.Contains(string(wire), `"windowKey":"schedule"`) {
+		t.Fatalf("unexpected layout %s", wire)
+	}
+	for _, invalid := range []LayoutNavigationItem{{ApplicationID: "app"}, {MenuPath: []string{"tools"}}, {ApplicationID: "app", MenuPath: []string{""}}} {
+		layout.Topbar.Items = []LayoutNavigationItem{invalid}
+		if validateLayout(&layout) == nil {
+			t.Errorf("accepted invalid placement %+v", invalid)
+		}
+	}
+}
+
 func TestLayoutTopbarActionRespectsWindowPolicy(t *testing.T) {
 	resolver := &layoutPolicyResolver{}
 	restore := policy.SetDefaultRuntime(policy.NewRuntime(resolver, policy.OperationWindowView))
