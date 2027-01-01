@@ -14,6 +14,13 @@ The file contains the existing `oauth.HTTPIdentityConfig` JSON for a trusted
 user/account mappings, profile mappings and cache/lease settings explicitly.
 Do not include entity-permission mappings for this presentation-only use.
 
+By default the account snapshot contains only its verified ID. To add a
+display field, declare a path in the identity file's `mapping.accountProjection`,
+for example `{"displayValue":"display.value"}`. The provider must return the
+same verified account and current profile. A failed projection stops rendering.
+Display fields grant no capabilities. Omitting the mapping avoids extra profile
+reads for account display.
+
 The host wraps the existing HTTP identity provider with `IDTokenIdentityProvider`
 and registers `WithPresentationPrincipalResolver`. The resolver supplies one
 snapshot per projection; HTTP user-info cache behavior remains owned by the

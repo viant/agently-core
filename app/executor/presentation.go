@@ -22,6 +22,20 @@ func (b *Builder) WithPresentationPrincipalResolver(source gating.PrincipalResol
 	return b
 }
 
+// WithPresentationIdentity binds the display projection to the same verified
+// source. Replacing the principal resolver also replaces its account mapping.
+func (b *Builder) WithPresentationIdentity(source gating.PrincipalResolver, project permittedview.AccountProjection) *Builder {
+	if source == nil || project == nil {
+		return b.WithPresentationPrincipalResolver(source)
+	}
+	return b.WithPresentationPrincipalResolver(projectedPrincipal{source, project})
+}
+
+type projectedPrincipal struct {
+	gating.PrincipalResolver
+	project permittedview.AccountProjection
+}
+
 type presentationPrincipalProvider struct{ gating.PrincipalResolver }
 
 func (p presentationPrincipalProvider) Resolve(ctx context.Context) (authz.Facts, error) {
@@ -41,7 +55,11 @@ func (p presentationSnapshot) Resolve(_ context.Context, request *permittedview.
 }
 
 func principalPresentationResolver(source gating.PrincipalResolver) permittedview.Resolver {
-	return &permittedview.AuthzResolver{Service: &authz.Service{Provider: presentationPrincipalProvider{source}}}
+	resolver := &permittedview.AuthzResolver{Service: &authz.Service{Provider: presentationPrincipalProvider{source}}}
+	if mapped, ok := source.(projectedPrincipal); ok {
+		resolver.ProjectAccount = mapped.project
+	}
+	return resolver
 }
 
 // PresentationResolver exposes the configured principal display source without

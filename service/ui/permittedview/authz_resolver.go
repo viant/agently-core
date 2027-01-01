@@ -110,16 +110,9 @@ func (r *AuthzResolver) Resolve(ctx context.Context, request *Request) (*Snapsho
 	}
 	if request.IncludePrincipal {
 		snapshot.Principal = map[string]any{"subject": facts.Subject, "issuer": facts.Issuer, "tenantId": facts.Tenant, "roles": append([]string{}, facts.Roles...), "features": append([]string{}, facts.Exposures...)}
-		project := r.ProjectAccount
-		if project == nil {
-			project = OpaqueAccountProjection
-		}
-		account, err := project(ctx, facts, accountID)
+		account, err := r.displayAccount(ctx, facts, accountID)
 		if err != nil {
-			return nil, ErrUnavailable
-		}
-		if account == nil || fmt.Sprint(account["id"]) != accountID {
-			return nil, fmt.Errorf("permitted view: verified account projection is invalid")
+			return nil, err
 		}
 		snapshot.Account = account
 	}
@@ -421,8 +414,23 @@ func (r *AuthzResolver) Resolve(ctx context.Context, request *Request) (*Snapsho
 	return snapshot, nil
 }
 
-// resolvePrincipal projects current authenticated roles/exposures for rendering.
-// It never resolves an account, reads resource policies, or evaluates actions.
+func (r *AuthzResolver) displayAccount(ctx context.Context, facts authz.Facts, accountID string) (map[string]any, error) {
+	project := r.ProjectAccount
+	if project == nil {
+		project = OpaqueAccountProjection
+	}
+	account, err := project(ctx, facts, accountID)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	if account["id"] == nil || fmt.Sprint(account["id"]) != accountID {
+		return nil, fmt.Errorf("permitted view: verified account projection is invalid")
+	}
+	return account, nil
+}
+
+// resolvePrincipal uses the verified principal's account for display only.
+// It never looks up an account ID, reads resource policies, or evaluates actions.
 func (r *AuthzResolver) resolvePrincipal(ctx context.Context, request *Request) (*Snapshot, error) {
 	if r == nil || r.Service == nil || r.Service.Provider == nil || ctx == nil {
 		return nil, ErrUnavailable
@@ -461,7 +469,16 @@ func (r *AuthzResolver) resolvePrincipal(ctx context.Context, request *Request) 
 	principal := map[string]any{"subject": facts.Subject, "issuer": facts.Issuer, "tenantId": facts.Tenant, "roles": append([]string{}, facts.Roles...), "features": append([]string{}, facts.Exposures...)}
 	var account map[string]any
 	if accountID != "" {
-		account = map[string]any{"id": accountID}
+		account, err = r.displayAccount(ctx, facts, accountID)
+		if canceled := ctx.Err(); canceled != nil {
+			return nil, canceled
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !facts.ValidUntil.After(time.Now()) {
+			return nil, ErrUnavailable
+		}
 	}
 	raw, err := json.Marshal([]any{principal, account})
 	if err != nil {

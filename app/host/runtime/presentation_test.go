@@ -16,7 +16,7 @@ import (
 func TestPresentationIdentityConfigurationRequiresNoAuthorizationCatalog(t *testing.T) {
 	t.Setenv("AGENTLY_AUTHZ_CONFIG", "")
 	root := t.TempDir()
-	raw := []byte(`{"kind":"operator-owned-test"}`)
+	raw := []byte(`{"kind":"operator-owned-test","mapping":"custom-adapter"}`)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "identity.json"), raw, 0600))
 	config := &wscfg.Root{Raw: map[string]interface{}{"ui": map[string]interface{}{
 		"presentation": map[string]interface{}{"identityFile": "identity.json"},

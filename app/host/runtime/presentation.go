@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/viant/agently-core/app/host"
 	"github.com/viant/agently-core/service/auth"
 	wscfg "github.com/viant/agently-core/workspace/config"
+	"github.com/viant/authz/oauth"
 )
 
 // configurePresentation binds operator-owned user-info configuration only to
@@ -52,7 +54,30 @@ func configurePresentation(options Options, root string, config *wscfg.Root) (Op
 		if providers.Identity == nil {
 			return fmt.Errorf("presentation identity provider is unavailable")
 		}
-		builder.WithPresentationPrincipalResolver(auth.IDTokenIdentityProvider{Source: providers.Identity})
+		source := auth.IDTokenIdentityProvider{Source: providers.Identity}
+		// The HTTP provider offers a projector even without field mappings.
+		// Keep the ID-only path free of additional user-info calls.
+		// A custom factory owns its schema and opts in by supplying a projector.
+		mapped := providers.AccountProjection != nil
+		if options.AuthorizationProviderFactory == nil {
+			var settings oauth.HTTPIdentityConfig
+			if err := json.Unmarshal(identity, &settings); err != nil {
+				return fmt.Errorf("presentation identity mapping: %w", err)
+			}
+			mapped = len(settings.Mapping.AccountProjection) > 0
+		}
+		if !mapped {
+			builder.WithPresentationPrincipalResolver(source)
+		} else {
+			if providers.AccountProjection == nil {
+				return fmt.Errorf("presentation account projection is unavailable")
+			}
+			project, err := host.AccountProjection("opaque", providers.AccountProjection)
+			if err != nil {
+				return err
+			}
+			builder.WithPresentationIdentity(source, project)
+		}
 		if previous != nil {
 			return previous(ctx, builder)
 		}
