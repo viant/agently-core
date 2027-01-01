@@ -3,6 +3,7 @@ package datasource
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -11,24 +12,121 @@ import (
 	dsproto "github.com/viant/agently-core/protocol/datasource"
 	"github.com/viant/agently-core/protocol/primitive/observe"
 	"github.com/viant/agently-core/runtime/requestctx"
+	contract "github.com/viant/forge/backend/datasource/contract"
 	"github.com/viant/forge/backend/types"
+	authconfig "github.com/viant/mcp/client/auth/config"
 )
 
 type publishedExecutor struct {
-	calls int
-	name  string
-	args  map[string]interface{}
-	err   error
+	calls   int
+	noRetry bool
+	name    string
+	args    map[string]interface{}
+	err     error
 }
 
-func (e *publishedExecutor) Execute(_ context.Context, name string, args map[string]interface{}) (string, error) {
+func (e *publishedExecutor) Execute(ctx context.Context, name string, args map[string]interface{}) (string, error) {
 	e.calls++
+	e.noRetry = authconfig.NoRetry(ctx)
 	e.name = name
 	e.args = args
 	if e.err != nil {
 		return "", e.err
 	}
 	return `{"items":[{"name":"published"}]}`, nil
+}
+
+func TestFetchPublishedMethodVariants(t *testing.T) {
+	source := &dsproto.DataSource{
+		ID: "items",
+		Backend: &dsproto.Backend{
+			Kind: dsproto.BackendMCPTool, Service: "catalog", Method: "list",
+			Args: map[string]string{"rev": "inputs.Revision"},
+			MethodVariants: []contract.MCPMethodVariant{
+				{Method: "lookup", When: contract.MCPMethodCondition{Parameter: "Revision", NonEmpty: true}},
+				{Method: "preview", When: contract.MCPMethodCondition{Parameter: "Preview", NonEmpty: true}},
+			},
+		},
+		DataSource: types.DataSource{Selectors: &types.Selectors{Data: "items"}},
+	}
+	for _, tc := range []struct {
+		name   string
+		inputs map[string]any
+		method string
+	}{
+		{"omitted", nil, "catalog:list"},
+		{"empty", map[string]any{"Revision": ""}, "catalog:list"},
+		{"zero", map[string]any{"Revision": 0}, "catalog:lookup"},
+		{"explicit", map[string]any{"Revision": 5}, "catalog:lookup"},
+		{"false", map[string]any{"Preview": false}, "catalog:preview"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec := &publishedExecutor{}
+			svc := New(Options{Executor: exec})
+			got, err := svc.FetchPublished(context.Background(), source, tc.inputs, nil)
+			require.NoError(t, err)
+			require.Len(t, got.Rows, 1)
+			require.Equal(t, tc.method, exec.name)
+			require.True(t, exec.noRetry)
+			require.Equal(t, 1, exec.calls)
+			require.NotContains(t, exec.args, "Revision")
+			if rev, ok := tc.inputs["Revision"]; ok {
+				require.Equal(t, rev, exec.args["rev"])
+			}
+			require.Equal(t, "list", source.Backend.Method)
+			exec.err = errors.New("producer unavailable")
+			got, err = svc.FetchPublished(context.Background(), source, tc.inputs, nil)
+			require.ErrorIs(t, err, exec.err)
+			require.Nil(t, got)
+			require.Equal(t, tc.method, exec.name)
+			require.Equal(t, 2, exec.calls)
+		})
+	}
+	exec := &publishedExecutor{}
+	svc := New(Options{Executor: exec})
+	_, err := svc.FetchPublished(context.Background(), source, map[string]any{"Revision": 0, "Preview": true}, nil)
+	require.Error(t, err)
+	require.Zero(t, exec.calls)
+	source.Backend.MethodVariants[0].Method = source.Backend.Method
+	_, err = svc.FetchPublished(context.Background(), source, nil, nil)
+	require.Error(t, err)
+	require.Zero(t, exec.calls)
+}
+
+func TestFetchPublishedConcurrentMethodSelection(t *testing.T) {
+	backend := &dsproto.Backend{
+		Kind: dsproto.BackendMCPTool, Service: "catalog", Method: "list",
+		MethodVariants: []contract.MCPMethodVariant{
+			{Method: "lookup", When: contract.MCPMethodCondition{Parameter: "Revision", NonEmpty: true}},
+		},
+	}
+	source := &dsproto.DataSource{ID: "items", Backend: backend}
+	var calls atomic.Int32
+	svc := New(Options{Executor: deliveryExecutor(func(ctx context.Context, name string, args map[string]any) (string, error) {
+		calls.Add(1)
+		want := "catalog:list"
+		if _, ok := args["Revision"]; ok {
+			want = "catalog:lookup"
+		}
+		assert.Equal(t, want, name)
+		assert.True(t, authconfig.NoRetry(ctx))
+		return "[]", nil
+	})})
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			input := map[string]any{}
+			if i%2 == 0 {
+				input["Revision"] = i
+			}
+			_, err := svc.FetchPublished(t.Context(), source, input, nil)
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	require.EqualValues(t, 16, calls.Load())
+	require.Same(t, backend, source.Backend)
+	require.Equal(t, "list", backend.Method)
 }
 func TestFetchPublishedExecutesOneToolWithoutMetadataLookup(t *testing.T) {
 	executor := &publishedExecutor{}
@@ -40,6 +138,7 @@ func TestFetchPublishedExecutesOneToolWithoutMetadataLookup(t *testing.T) {
 	counts := map[observe.Phase]int{}
 	ctx := observe.WithObserver(context.Background(), observe.ObserverFunc(func(e observe.Event) { counts[e.Phase]++ }))
 	result, err := service.FetchPublished(ctx, source, map[string]interface{}{"limit": 25}, nil)
+	require.False(t, executor.noRetry)
 	if err != nil || len(result.Rows) != 1 || result.Rows[0]["name"] != "published" || executor.calls != 1 || executor.name != "studio:sdk.connectors.list" {
 		t.Fatalf("published fetch: %+v %v executor=%+v", result, err, executor)
 	}

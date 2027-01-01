@@ -8,6 +8,7 @@ import (
 	"github.com/viant/agently-core/protocol/primitive/observe"
 	"github.com/viant/agently-core/runtime/requestctx"
 	shared "github.com/viant/forge/backend/datasource"
+	authconfig "github.com/viant/mcp/client/auth/config"
 )
 
 // FetchPublished executes an exact datasource descriptor from an admitted,
@@ -69,8 +70,25 @@ func (s *Service) FetchPublished(ctx context.Context, ds *dsproto.DataSource, in
 	}
 	normalized := normalizeFilterSemantics(inputs, &ds.DataSource)
 	args := expandNestedArgs(mergeArgs(normalized, ds.Backend.Pinned))
+	execution := ds
+	if len(ds.Backend.MethodVariants) != 0 {
+		// Select on logical parameters before projecting wire arguments.
+		// The admitted descriptor is shared across concurrent requests.
+		method, err := ds.Backend.ResolveMCPMethod(args)
+		if err != nil {
+			return nil, fmt.Errorf("published datasource %q: %w", ds.ID, err)
+		}
+		if method != ds.Backend.Method {
+			selected, backend := *ds, *ds.Backend
+			backend.Method = method
+			selected.Backend = &backend
+			execution = &selected
+		}
+		// Either branch can have side effects, including the default.
+		ctx = authconfig.WithNoRetry(ctx)
+	}
 	backendTiming := observe.Start(ctx, "datasource.published.backend", observe.Labels{Kind: "datasource"})
-	raw, err := s.runBackendRaw(ctx, ds, args)
+	raw, err := s.runBackendRaw(ctx, execution, args)
 	backendTiming.End(observe.OutcomeFor(err), observe.CacheBypass)
 	if err != nil {
 		return nil, err
