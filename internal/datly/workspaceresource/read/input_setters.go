@@ -2,6 +2,83 @@
 
 package read
 
+func (input *Input) SetNativeOnly(value bool) {
+	if input == nil {
+		return
+	}
+	input.NativeOnly = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.NativeOnly = true
+}
+
+func (input *Input) SetExtended(value bool) {
+	if input == nil {
+		return
+	}
+	input.Extended = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.Extended = true
+}
+
+func (input *Input) SetScope(value string) {
+	if input == nil {
+		return
+	}
+	input.Scope = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.Scope = true
+}
+
+func (input *Input) SetResourceKind(value string) {
+	if input == nil {
+		return
+	}
+	input.ResourceKind = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.ResourceKind = true
+}
+
+func (input *Input) SetResourceKey(value string) {
+	if input == nil {
+		return
+	}
+	input.ResourceKey = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.ResourceKey = true
+}
+
+func (input *Input) SetRevision(value int64) {
+	if input == nil {
+		return
+	}
+	input.Revision = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.Revision = true
+}
+
+func (input *Input) SetRequestKey(value string) {
+	if input == nil {
+		return
+	}
+	input.RequestKey = value
+	if input.Has == nil {
+		input.Has = &InputHas{}
+	}
+	input.Has.RequestKey = true
+}
+
 func (input *Input) SetKind(value string) {
 	if input == nil {
 		return

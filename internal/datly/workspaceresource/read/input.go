@@ -4,6 +4,13 @@ package read
 
 // Input is the generated input scaffold for reader.
 type Input struct {
+	NativeOnly    bool      `parameter:"NativeOnly,kind=query,in=nativeOnly,dataType=bool,required=false"`
+	Extended      bool      `parameter:"Extended,kind=query,in=extended,dataType=bool,required=false"`
+	Scope         string    `parameter:"Scope,kind=query,in=scope,dataType=string,required=false"`
+	ResourceKind  string    `parameter:"ResourceKind,kind=query,in=resourceKind,dataType=string,required=false"`
+	ResourceKey   string    `parameter:"ResourceKey,kind=query,in=resourceKey,dataType=string,required=false"`
+	Revision      int64     `parameter:"Revision,kind=query,in=revision,dataType=int64,required=false"`
+	RequestKey    string    `parameter:"RequestKey,kind=query,in=requestKey,dataType=string,required=false"`
 	Kind          string    `parameter:"Kind,kind=query,in=kind,dataType=string,required=true"`
 	BodyKind      string    `parameter:"BodyKind,kind=query,in=bodyKind,dataType=string,required=true"`
 	RequestKind   string    `parameter:"RequestKind,kind=query,in=requestKind,dataType=string,required=false"`
@@ -22,6 +29,13 @@ type Input struct {
 }
 
 type InputHas struct {
+	NativeOnly    bool
+	Extended      bool
+	Scope         bool
+	ResourceKind  bool
+	ResourceKey   bool
+	Revision      bool
+	RequestKey    bool
 	Kind          bool
 	BodyKind      bool
 	RequestKind   bool

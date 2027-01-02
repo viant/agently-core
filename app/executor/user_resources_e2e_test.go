@@ -104,7 +104,8 @@ func TestPersonalDefinitionsThroughMCPAndDatlyAfterRestart(t *testing.T) {
 	actor, err := rt.PrimitiveProviders.Actor(alice)
 	require.NoError(t, err)
 	scope := workspaceresource.Key(root, actor.Issuer, actor.TenantID, actor.AccountID, "verified-workspace", "alice")
-	store := workspaceresource.Store{Invoker: rt.Native}
+	store, err := workspaceresource.New(alice, rt.Native)
+	require.NoError(t, err)
 	for _, fixture := range cases {
 		uri, err := users.NewURI(fixture.kind, "alice", "review")
 		require.NoError(t, err)

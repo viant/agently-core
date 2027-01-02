@@ -32,7 +32,8 @@ func exerciseRevisions(t *testing.T, driver, dsn string) {
 	host, err := native.New(ctx, native.Options{WorkspaceRoot: root})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, host.Shutdown(context.Background())) })
-	store := workspaceresource.Store{Invoker: host}
+	store, err := workspaceresource.New(ctx, host)
+	require.NoError(t, err)
 	scope, key := workspaceresource.Key(uuid.NewString()), workspaceresource.Key("sample")
 	request := workspaceresource.Key("first request")
 	row := &workspaceresource.Row{ResourceUri: "playbook://users/owner/sample", ResourceKey: key, Title: "Sample",

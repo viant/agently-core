@@ -1,0 +1,15 @@
+#package('github.com/viant/agently-core/internal/datly/workspaceresource/shape')
+
+#setting($_ = $connector('agently'))
+#setting($_ = $internal(true))
+#setting($_ = $route('/v1/internal/agently/workspace-resource/shape','GET'))
+#setting($_ = $input_type('Input'))
+#setting($_ = $output_type('Output'))
+#setting($_ = $case_format('lc'))
+
+#define($_ = $MySQL<bool>(query/mysql).Optional())
+#define($_ = $Data<[]*Shape>(output/view))
+
+SELECT s.*, type(s,'Shape'), CAST(s.has_legacy AS int64), CAST(s.base_count AS int64),
+       CAST(s.extended_count AS int64), CAST(s.unique_count AS int64)
+FROM (${embed:sql/columns.sql}) s

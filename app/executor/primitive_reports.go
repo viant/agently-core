@@ -22,7 +22,7 @@ const userReportsProviderIdentity = "workspace-users"
 
 // Report delivery is assembled independently of local report storage. The
 // gateway retains the provider's original pin; managing MCP owns dataset ACLs.
-func (b *Builder) configurePrimitiveReports(out *Runtime) error {
+func (b *Builder) configurePrimitiveReports(ctx context.Context, out *Runtime) error {
 	if out.Reporting == nil || out.PrimitiveProviders == nil {
 		return nil
 	}
@@ -64,7 +64,7 @@ func (b *Builder) configurePrimitiveReports(out *Runtime) error {
 	}}
 
 	if b.reportResourceService == nil {
-		if err := b.configureUserReports(out, catalog); err != nil {
+		if err := b.configureUserReports(ctx, out, catalog); err != nil {
 			return err
 		}
 	}
@@ -99,7 +99,7 @@ func (b *Builder) configurePrimitiveReports(out *Runtime) error {
 // configureUserReports registers an owning source through the same in-memory
 // MCP protocol as workspace YAML. The reporting consumer receives only its
 // generic gateway authoring facade; it never gets a direct store write path.
-func (b *Builder) configureUserReports(out *Runtime, catalog *resources.ReportGatewayCatalog) error {
+func (b *Builder) configureUserReports(ctx context.Context, out *Runtime, catalog *resources.ReportGatewayCatalog) error {
 	const name = userReportsProviderIdentity
 	source, err := userprovider.NewReports(out.Reporting.Store(), name, out.Reporting.ResourceReaderFor)
 	if err != nil {
@@ -107,7 +107,7 @@ func (b *Builder) configureUserReports(out *Runtime, catalog *resources.ReportGa
 	}
 	catalog.PreparePage = source.PrepareCatalogPage
 	source.SetDefinitionValidator(out.Reporting.ValidateDefinition)
-	if err := registerUserPrimitiveProvider(out, source); err != nil {
+	if err := registerUserPrimitiveProvider(ctx, out, source); err != nil {
 		return err
 	}
 	writer, err := resources.NewAuthoring(out.PrimitiveProviders, name)
@@ -118,7 +118,7 @@ func (b *Builder) configureUserReports(out *Runtime, catalog *resources.ReportGa
 	return nil
 }
 
-func registerUserPrimitiveProvider(out *Runtime, reports *userprovider.Reports) error {
+func registerUserPrimitiveProvider(ctx context.Context, out *Runtime, reports *userprovider.Reports) error {
 	const name = userReportsProviderIdentity
 	var catalog provider.LocalCatalog = reports
 	var authoring primitive.ResourceAuthoring = reports
@@ -132,7 +132,11 @@ func registerUserPrimitiveProvider(out *Runtime, reports *userprovider.Reports) 
 			"skill":                resources.ValidateNativeSkillDefinition,
 			primitive.WorkflowKind: validateWorkspaceWorkflow,
 		}
-		source := userprovider.NewResources(reports, workspaceresource.Store{Invoker: out.Native}, name, workspace.Root(), out.PrimitiveProviders.Actor, definitions)
+		store, err := workspaceresource.New(ctx, out.Native)
+		if err != nil {
+			return err
+		}
+		source := userprovider.NewResources(reports, store, name, workspace.Root(), out.PrimitiveProviders.Actor, definitions)
 		source.SetGateway(out.PrimitiveProviders)
 		out.PersonalResources = source
 		catalog, authoring = source, source

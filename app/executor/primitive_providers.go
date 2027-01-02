@@ -113,7 +113,7 @@ func (b *Builder) configurePrimitiveProvidersObserved(ctx context.Context, out *
 			return out.PrimitiveProviders.ResolveDependencyPins(ctx, parent, pin, refs, descriptors, original)
 		}, reportProof)
 	}
-	if err := measure("startup.runtime.primitive_reports", func() error { return b.configurePrimitiveReports(out) }); err != nil {
+	if err := measure("startup.runtime.primitive_reports", func() error { return b.configurePrimitiveReports(ctx, out) }); err != nil {
 		return fmt.Errorf("primitive reports: %w", err)
 	}
 	if b.primitiveTargetProof == nil || out.PrimitiveWindows != nil {

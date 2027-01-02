@@ -1144,7 +1144,7 @@ func (b *Builder) Build(ctx context.Context) (*Runtime, error) {
 	}
 	primitiveTiming.End(observe.OK, observe.CacheBypass)
 	if out.Native != nil && out.PrimitiveProviders != nil && !out.MCPManager.IsLocalClient(userReportsProviderIdentity) {
-		if err := registerUserPrimitiveProvider(out, nil); err != nil {
+		if err := registerUserPrimitiveProvider(ctx, out, nil); err != nil {
 			return nil, fmt.Errorf("workspace resource provider: %w", err)
 		}
 	}

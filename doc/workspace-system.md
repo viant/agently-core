@@ -194,3 +194,24 @@ retain the last admitted synchronized revision with diagnostics. Authoritative
 withdrawal removes it, exposing only generic framework styling; it never restores
 an old local stylesheet or local theme catalog. Explicitly choosing local mode is
 the only way to resume local workspace CSS.
+
+## Personal playbooks, skills and workflows
+
+The personal provider checks the `workspace_resources` layout once at startup.
+Schema 44 keeps the four-column format with separate metadata, body and optional
+request receipt rows. Schema 45 uses a single insert per revision, including
+the owner scope, identity, version, archive flag, content fingerprint and
+optional request key. The database enforces the revision and request keys.
+The definition and any source snapshot stay together in `data`. Personal
+reports continue to use their existing store.
+
+On upgrade, existing rows remain in place. The reader combines old and new
+history when legacy records are present. Catalogs select the latest revision
+before excluding archived items and omit definition bodies. Older request
+receipts still identify their original revisions.
+
+Finish the database migration and stop older writers before restarting the
+provider on schema 45. A partially installed layout fails initialization.
+Older binaries cannot read new single-row revisions. Avoid running mixed
+writer versions or rolling back to an older reader after the first new write.
+No automatic backfill is required.

@@ -164,14 +164,21 @@ func TestNewAPIHandler_ReportRunRouteFollowsWorkspaceTransitionalGate(t *testing
 					Embedder: "test-embedder",
 					Agent:    "coder",
 				})
+				buildCtx, stopWorkers := context.WithCancel(context.Background())
 				rt, err := executor.NewBuilder().
 					WithAgentFinder(apiTestAgentFinder{}).
 					WithModelFinder(apiTestModelFinder{}).
 					WithDefaults(defaults).
-					Build(context.Background())
+					Build(buildCtx)
+				stopWorkers()
 				if err != nil {
 					t.Fatalf("Build() error = %v", err)
 				}
+				t.Cleanup(func() {
+					if err := rt.Close(context.Background()); err != nil {
+						t.Errorf("runtime close: %v", err)
+					}
+				})
 				if (rt.ReportRuns != nil) != testCase.wantRuns {
 					t.Fatalf("ReportRuns configured = %v, want %v", rt.ReportRuns != nil, testCase.wantRuns)
 				}

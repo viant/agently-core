@@ -4,5 +4,5 @@ package read
 
 // Output is the generated output scaffold for reader.
 type Output struct {
-	Data []*Resource `parameter:"Data,kind=output,in=view,dataType=[]*Resource" view:"reader,type=Resource,limit=101,selectorOrderBy=true,selectorLimit=true,selectorOrderable={name}" json:"data" sql:"uri=datly_workspaceresource_read_reader:sql/reader.sql"`
+	Data []*Resource `parameter:"Data,kind=output,in=view,dataType=[]*Resource" view:"reader,type=Resource,limit=101,selectorOrderBy=true,selectorLimit=true,selectorOrderable={name,resource_key,revision}" json:"data" sql:"uri=datly_workspaceresource_read_reader:sql/reader.sql"`
 }
